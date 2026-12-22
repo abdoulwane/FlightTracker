@@ -23,20 +23,31 @@ from urllib.parse import quote_plus
 PROVIDER = os.environ.get("PROVIDER", "fast_flights").strip().lower()
 FAST_FLIGHTS_FETCH_MODE = os.environ.get("FAST_FLIGHTS_FETCH_MODE", "common").strip()
 REPORT_ALL = os.environ.get("REPORT_ALL", "false").strip().lower() == "true"
-REQUEST_DELAY_SECONDS = (2.5, 5.5)  # Polite pause between fast-flights requests
+REQUEST_DELAY_SECONDS = (3.0, 5.5)   # Polite pause between fast-flights calls
+FAST_FLIGHTS_MAX_RETRIES = 1         # Retries on session-verify / incomplete page
+RETRY_BACKOFF_SECONDS = (6.0, 10.0)  # Pause before retry
+HTTP_TIMEOUT_SECONDS = 30            # Guard against multi-minute socket hangs
 CURRENCY = "USD"
+
+# ---------------------------------------------------------------------------
+# DISCOUNT TRIGGER GUARDRAIL
+# Google's "low" badge alone only alerts if price <= max_price * multiplier.
+# Example: 1.15 means up to 15% above max_price still alerts if flagged "low".
+# Set to 1.00 to disable "low"-only alerts above max_price entirely.
+# ---------------------------------------------------------------------------
+GOOGLE_LOW_CAP_MULTIPLIER = float(os.environ.get("GOOGLE_LOW_CAP_MULTIPLIER", "1.15"))
 
 # ---------------------------------------------------------------------------
 # SCAN SCOPE & SECONDARY AIRPORT ROTATION
 # SCAN_MODE:
 #   "balanced" -> 11 primary (alternates outbound/reverse daily) + rotated secondary
-#                 (~19 pairs / ~114 lookups per run; fits 20-min Task Scheduler cap)
+#                 (~17 pairs / ~102 lookups per run; fits 20-min Task Scheduler cap)
 #   "primary"  -> all 22 primary corridors daily (132 lookups; no secondary hubs)
 #   "outbound" -> original 11 outbound primary corridors daily (66 lookups)
 #   "all"      -> all 70 pairs every run (420 lookups; ~35-55 min on fast_flights)
 # ---------------------------------------------------------------------------
 SCAN_MODE = os.environ.get("SCAN_MODE", "balanced").strip().lower()
-SECONDARY_ROTATION_DAYS = max(int(os.environ.get("SECONDARY_ROTATION_DAYS", "6")), 1)
+SECONDARY_ROTATION_DAYS = max(int(os.environ.get("SECONDARY_ROTATION_DAYS", "8")), 1)
 
 # ---------------------------------------------------------------------------
 # WEEKLY HEALTH & SUMMARY DIGEST SETTINGS
@@ -66,11 +77,9 @@ FALLBACK_TO_ROLLING_IF_EXPIRED = True
 COOLDOWN_PER_ROLLING_WINDOW = True
 
 # ---------------------------------------------------------------------------
-# ALL 22 BIDIRECTIONAL CORRIDORS (11 outbound + 11 reverse return-origin)
+# ALL 22 BIDIRECTIONAL CORRIDORS (tuned from Dec 21, 2026 baseline fares)
 # Primary airports: DSS, IAD (WAS), SIN, MXP (Milan), CDG (Paris), LIS, IST
 # Secondary airports: DCA, BWI (WAS), LIN (Milan), ORY (Paris), SAW (Istanbul)
-# Edit any max_price or min_discount_pct below to tune alert thresholds.
-# Optional per-corridor override: add "date_windows": [(7, 7), (30, 14)]
 # ---------------------------------------------------------------------------
 CORRIDORS: list[dict[str, Any]] = [
     # ==================== OUTBOUND FROM DSS (6) ====================
@@ -84,8 +93,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 900, "min_discount_pct": 20},
-            "business": {"max_price": 2600, "min_discount_pct": 25},
+            "economy": {"max_price": 1000, "min_discount_pct": 20},
+            "business": {"max_price": 3400, "min_discount_pct": 25},
         },
     },
     {
@@ -98,8 +107,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 1100, "min_discount_pct": 20},
-            "business": {"max_price": 3400, "min_discount_pct": 25},
+            "economy": {"max_price": 1250, "min_discount_pct": 20},
+            "business": {"max_price": 4000, "min_discount_pct": 25},
         },
     },
     {
@@ -112,8 +121,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["LIN"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 650, "min_discount_pct": 20},
-            "business": {"max_price": 1900, "min_discount_pct": 25},
+            "economy": {"max_price": 525, "min_discount_pct": 20},
+            "business": {"max_price": 1450, "min_discount_pct": 25},
         },
     },
     {
@@ -126,8 +135,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["ORY"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 600, "min_discount_pct": 20},
-            "business": {"max_price": 1700, "min_discount_pct": 25},
+            "economy": {"max_price": 575, "min_discount_pct": 20},
+            "business": {"max_price": 1500, "min_discount_pct": 25},
         },
     },
     {
@@ -140,8 +149,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 450, "min_discount_pct": 20},
-            "business": {"max_price": 1400, "min_discount_pct": 25},
+            "economy": {"max_price": 525, "min_discount_pct": 20},
+            "business": {"max_price": 1150, "min_discount_pct": 25},
         },
     },
     {
@@ -155,7 +164,7 @@ CORRIDORS: list[dict[str, Any]] = [
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 700, "min_discount_pct": 20},
-            "business": {"max_price": 2100, "min_discount_pct": 25},
+            "business": {"max_price": 1900, "min_discount_pct": 25},
         },
     },
     # ==================== OUTBOUND FROM WAS (5) ====================
@@ -169,8 +178,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 950, "min_discount_pct": 20},
-            "business": {"max_price": 3600, "min_discount_pct": 25},
+            "economy": {"max_price": 1050, "min_discount_pct": 20},
+            "business": {"max_price": 4200, "min_discount_pct": 25},
         },
     },
     {
@@ -183,8 +192,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["LIN"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 650, "min_discount_pct": 20},
-            "business": {"max_price": 2400, "min_discount_pct": 25},
+            "economy": {"max_price": 575, "min_discount_pct": 20},
+            "business": {"max_price": 2300, "min_discount_pct": 25},
         },
     },
     {
@@ -197,8 +206,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["ORY"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 650, "min_discount_pct": 20},
-            "business": {"max_price": 2400, "min_discount_pct": 25},
+            "economy": {"max_price": 550, "min_discount_pct": 20},
+            "business": {"max_price": 2050, "min_discount_pct": 25},
         },
     },
     {
@@ -211,7 +220,7 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 600, "min_discount_pct": 20},
+            "economy": {"max_price": 500, "min_discount_pct": 20},
             "business": {"max_price": 2200, "min_discount_pct": 25},
         },
     },
@@ -225,8 +234,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["SAW"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 750, "min_discount_pct": 20},
-            "business": {"max_price": 2600, "min_discount_pct": 25},
+            "economy": {"max_price": 625, "min_discount_pct": 20},
+            "business": {"max_price": 2400, "min_discount_pct": 25},
         },
     },
     # ==================== REVERSE RETURN-ORIGIN TO DSS (6) ====================
@@ -240,8 +249,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 900, "min_discount_pct": 20},
-            "business": {"max_price": 2600, "min_discount_pct": 25},
+            "economy": {"max_price": 1000, "min_discount_pct": 20},
+            "business": {"max_price": 3400, "min_discount_pct": 25},
         },
     },
     {
@@ -254,8 +263,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 1100, "min_discount_pct": 20},
-            "business": {"max_price": 3400, "min_discount_pct": 25},
+            "economy": {"max_price": 1250, "min_discount_pct": 20},
+            "business": {"max_price": 4000, "min_discount_pct": 25},
         },
     },
     {
@@ -268,8 +277,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 650, "min_discount_pct": 20},
-            "business": {"max_price": 1900, "min_discount_pct": 25},
+            "economy": {"max_price": 525, "min_discount_pct": 20},
+            "business": {"max_price": 1450, "min_discount_pct": 25},
         },
     },
     {
@@ -282,8 +291,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 600, "min_discount_pct": 20},
-            "business": {"max_price": 1700, "min_discount_pct": 25},
+            "economy": {"max_price": 575, "min_discount_pct": 20},
+            "business": {"max_price": 1500, "min_discount_pct": 25},
         },
     },
     {
@@ -296,8 +305,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 450, "min_discount_pct": 20},
-            "business": {"max_price": 1400, "min_discount_pct": 25},
+            "economy": {"max_price": 525, "min_discount_pct": 20},
+            "business": {"max_price": 1150, "min_discount_pct": 25},
         },
     },
     {
@@ -311,7 +320,7 @@ CORRIDORS: list[dict[str, Any]] = [
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 700, "min_discount_pct": 20},
-            "business": {"max_price": 2100, "min_discount_pct": 25},
+            "business": {"max_price": 1900, "min_discount_pct": 25},
         },
     },
     # ==================== REVERSE RETURN-ORIGIN TO WAS (5) ====================
@@ -325,8 +334,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 950, "min_discount_pct": 20},
-            "business": {"max_price": 3600, "min_discount_pct": 25},
+            "economy": {"max_price": 1050, "min_discount_pct": 20},
+            "business": {"max_price": 4200, "min_discount_pct": 25},
         },
     },
     {
@@ -339,8 +348,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 650, "min_discount_pct": 20},
-            "business": {"max_price": 2400, "min_discount_pct": 25},
+            "economy": {"max_price": 575, "min_discount_pct": 20},
+            "business": {"max_price": 2300, "min_discount_pct": 25},
         },
     },
     {
@@ -353,8 +362,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 650, "min_discount_pct": 20},
-            "business": {"max_price": 2400, "min_discount_pct": 25},
+            "economy": {"max_price": 550, "min_discount_pct": 20},
+            "business": {"max_price": 2050, "min_discount_pct": 25},
         },
     },
     {
@@ -367,7 +376,7 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 600, "min_discount_pct": 20},
+            "economy": {"max_price": 500, "min_discount_pct": 20},
             "business": {"max_price": 2200, "min_discount_pct": 25},
         },
     },
@@ -381,8 +390,8 @@ CORRIDORS: list[dict[str, Any]] = [
         "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
-            "economy": {"max_price": 750, "min_discount_pct": 20},
-            "business": {"max_price": 2600, "min_discount_pct": 25},
+            "economy": {"max_price": 625, "min_discount_pct": 20},
+            "business": {"max_price": 2400, "min_discount_pct": 25},
         },
     },
 ]
@@ -450,6 +459,24 @@ def _as_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
+    """Return (clean_1line_reason, is_retryable) without dumping raw page markdown."""
+    raw = str(exc or "").strip()
+    lower = raw.lower()
+    if "verifying your request" in lower or "verify your session" in lower:
+        return "Google rate-limit / session verification page", True
+    if "loading results" in lower or "skip to main content" in lower:
+        return "Incomplete Google Flights page (results did not finish loading)", True
+    if "timeout" in lower or "timed out" in lower:
+        return "HTTP request timed out", True
+    if "connection" in lower or "reset by peer" in lower or "eof" in lower:
+        return "Transient network connection error", True
+    collapsed = re.sub(r"\s+", " ", raw)
+    if len(collapsed) > 160:
+        collapsed = collapsed[:157] + "..."
+    return (collapsed or exc.__class__.__name__), False
+
+
 def load_state() -> dict[str, Any]:
     default_health = _default_health()
     if STATE_FILE.exists():
@@ -474,7 +501,6 @@ def load_state() -> dict[str, Any]:
                         "last_seen": data.get("last_seen") if isinstance(data.get("last_seen"), dict) else {},
                         "health": merged_health,
                     }
-                # Migrate v1 flat state.json format
                 return {"alerts": data, "history": {}, "last_seen": {}, "health": default_health}
         except (json.JSONDecodeError, OSError):
             pass
@@ -577,7 +603,6 @@ def build_run_plan(
         }
         return selected, meta
 
-    # fast_flights queries one airport pair per call
     primary_total = 0
     secondary_pool: list[tuple[str, str, str]] = []
 
@@ -594,9 +619,7 @@ def build_run_plan(
         if scan_mode == "outbound":
             if c.get("direction") == "outbound":
                 selected[c["id"]].extend(primary_pairs)
-        elif scan_mode == "primary":
-            selected[c["id"]].extend(primary_pairs)
-        elif scan_mode == "all":
+        elif scan_mode in {"primary", "all"}:
             selected[c["id"]].extend(primary_pairs)
         elif scan_mode == "balanced":
             if c.get("direction") == active_dir:
@@ -676,7 +699,7 @@ def build_google_flights_url(
 
 
 def _patch_primp_impersonate() -> None:
-    """Fall back to a supported browser profile when fast-flights requests a removed one."""
+    """Patch primp for removed browser profiles and enforce an HTTP timeout."""
     try:
         import primp
     except ImportError:
@@ -687,29 +710,47 @@ def _patch_primp_impersonate() -> None:
     def _make_wrapper(orig: Any) -> Any:
         def _wrapped(*args: Any, **kwargs: Any) -> Any:
             global _PRIMP_NOTICE_SHOWN
-            requested = kwargs.get("impersonate")
-            if not requested:
-                return orig(*args, **kwargs)
+            base_kwargs = dict(kwargs)
+            if "timeout" not in base_kwargs and HTTP_TIMEOUT_SECONDS > 0:
+                base_kwargs["timeout"] = HTTP_TIMEOUT_SECONDS
 
-            candidates = list(dict.fromkeys((requested, *fallback_profiles)))
+            requested = base_kwargs.get("impersonate")
+            candidates = list(dict.fromkeys((requested, *fallback_profiles))) if requested else [None]
             last_exc: Exception | None = None
+
             for candidate in candidates:
-                call_kwargs = dict(kwargs)
+                call_kwargs = dict(base_kwargs)
                 if candidate is None:
                     call_kwargs.pop("impersonate", None)
                 else:
                     call_kwargs["impersonate"] = candidate
+
                 try:
                     result = orig(*args, **call_kwargs)
-                    if candidate != requested and not _PRIMP_NOTICE_SHOWN:
-                        print(f"[INFO] Patched primp impersonate: '{requested}' -> '{candidate}'")
-                        _PRIMP_NOTICE_SHOWN = True
-                    return result
+                except TypeError as exc:
+                    if "timeout" in str(exc).lower() and "timeout" in call_kwargs:
+                        call_kwargs.pop("timeout", None)
+                        try:
+                            result = orig(*args, **call_kwargs)
+                        except Exception as inner_exc:
+                            msg = str(inner_exc).lower()
+                            if "invalid impersonate" not in msg and "unknown impersonate" not in msg:
+                                raise
+                            last_exc = inner_exc
+                            continue
+                    else:
+                        raise
                 except Exception as exc:
                     msg = str(exc).lower()
                     if "invalid impersonate" not in msg and "unknown impersonate" not in msg:
                         raise
                     last_exc = exc
+                    continue
+
+                if requested and candidate != requested and not _PRIMP_NOTICE_SHOWN:
+                    print(f"[INFO] Patched primp impersonate: '{requested}' -> '{candidate}'")
+                    _PRIMP_NOTICE_SHOWN = True
+                return result
 
             if last_exc is not None:
                 raise last_exc
@@ -730,49 +771,70 @@ def fetch_via_fast_flights(
     outbound_date: str,
     return_date: str,
     cabin: str,
+    route_key: str,
 ) -> dict[str, Any] | None:
     _patch_primp_impersonate()
     from fast_flights import FlightData, Passengers, get_flights
 
-    result = get_flights(
-        flight_data=[
-            FlightData(date=outbound_date, from_airport=origin, to_airport=dest),
-            FlightData(date=return_date, from_airport=dest, to_airport=origin),
-        ],
-        trip="round-trip",
-        seat=cabin,
-        passengers=Passengers(adults=1),
-        fetch_mode=FAST_FLIGHTS_FETCH_MODE,
-    )
+    for attempt in range(FAST_FLIGHTS_MAX_RETRIES + 1):
+        try:
+            result = get_flights(
+                flight_data=[
+                    FlightData(date=outbound_date, from_airport=origin, to_airport=dest),
+                    FlightData(date=return_date, from_airport=dest, to_airport=origin),
+                ],
+                trip="round-trip",
+                seat=cabin,
+                passengers=Passengers(adults=1),
+                fetch_mode=FAST_FLIGHTS_FETCH_MODE,
+            )
+            flights = list(getattr(result, "flights", None) or [])
+            priced: list[tuple[float, Any]] = []
+            for f in flights:
+                price = parse_price(getattr(f, "price", None))
+                if price is not None:
+                    priced.append((price, f))
 
-    flights = list(getattr(result, "flights", None) or [])
-    priced: list[tuple[float, Any]] = []
-    for f in flights:
-        price = parse_price(getattr(f, "price", None))
-        if price is not None:
-            priced.append((price, f))
+            if not priced:
+                return None
 
-    if not priced:
-        return None
+            cheapest_price, cheapest = min(priced, key=lambda pair: pair[0])
+            stops_raw = getattr(cheapest, "stops", None)
+            if isinstance(stops_raw, int) and not isinstance(stops_raw, bool):
+                stops: int | None = stops_raw
+            elif isinstance(stops_raw, str) and "nonstop" in stops_raw.lower():
+                stops = 0
+            else:
+                stops = None
 
-    cheapest_price, cheapest = min(priced, key=lambda pair: pair[0])
-    stops_raw = getattr(cheapest, "stops", None)
-    stops = stops_raw if isinstance(stops_raw, int) and not isinstance(stops_raw, bool) else None
-    duration = str(getattr(cheapest, "duration", None) or "N/A")
-    airlines = str(getattr(cheapest, "name", None) or "Multiple / See link")
-    price_level = str(getattr(result, "current_price", None) or "unknown").lower()
+            duration = str(getattr(cheapest, "duration", None) or "N/A")
+            airlines = str(getattr(cheapest, "name", None) or "Multiple / See link")
+            price_level = str(getattr(result, "current_price", None) or "unknown").lower()
 
-    return {
-        "airport_pair": f"{origin} → {dest}",
-        "price": cheapest_price,
-        "price_level": price_level,
-        "typical_low": None,
-        "typical_high": None,
-        "airlines": airlines,
-        "stops": stops,
-        "duration": duration,
-        "url": build_google_flights_url(origin, dest, outbound_date, return_date, cabin),
-    }
+            return {
+                "airport_pair": f"{origin} → {dest}",
+                "price": cheapest_price,
+                "price_level": price_level,
+                "typical_low": None,
+                "typical_high": None,
+                "airlines": airlines,
+                "stops": stops,
+                "duration": duration,
+                "url": build_google_flights_url(origin, dest, outbound_date, return_date, cabin),
+            }
+        except Exception as exc:
+            summary, retryable = _classify_fetch_error(exc)
+            if retryable and attempt < FAST_FLIGHTS_MAX_RETRIES:
+                wait_s = random.uniform(*RETRY_BACKOFF_SECONDS)
+                print(
+                    f"[RETRY] {route_key} ({outbound_date}): {summary} — "
+                    f"waiting {wait_s:.1f}s (retry {attempt + 1}/{FAST_FLIGHTS_MAX_RETRIES})"
+                )
+                time.sleep(wait_s)
+                continue
+            raise RuntimeError(summary) from None
+
+    return None
 
 
 def fetch_via_serpapi(
@@ -850,8 +912,8 @@ def evaluate_discount(
     window_tag: str,
     window_label: str,
     history: dict[str, list[float]],
-) -> tuple[dict[str, Any] | None, bool]:
-    """Return (deal_or_snapshot_dict_or_None, matched_discount_rule)."""
+) -> tuple[dict[str, Any] | None, bool, bool]:
+    """Return (deal_or_snapshot_dict_or_None, matched_discount_rule, hit_cap)."""
     price = quote["price"]
     prior_samples = list(history.get(route_key) or [])
     observed_median = (
@@ -861,8 +923,9 @@ def evaluate_discount(
     reasons: list[str] = []
     max_price = float(rules["max_price"])
     min_disc = float(rules["min_discount_pct"])
+    hit_cap = price <= max_price
 
-    if price <= max_price:
+    if hit_cap:
         reasons.append(f"Under {CABIN_LABELS[cabin]} cap (${max_price:,.0f})")
 
     if quote["typical_low"] and quote["typical_low"] > 0:
@@ -874,8 +937,11 @@ def evaluate_discount(
         if disc_pct >= min_disc:
             reasons.append(f"{disc_pct:.0f}% below observed median (${observed_median:,.0f})")
 
+    # Google's "low" badge alone only alerts within GOOGLE_LOW_CAP_MULTIPLIER of max_price
     if quote["price_level"] == "low" and not reasons:
-        reasons.append("Google Flights flags fare as 'low'")
+        low_ceiling = max_price * GOOGLE_LOW_CAP_MULTIPLIER
+        if price <= low_ceiling:
+            reasons.append(f"Google Flights flags 'low' (within ceiling ${low_ceiling:,.0f})")
 
     # Record observation after computing baseline so today doesn't dilute itself
     prior_samples.append(round(price, 2))
@@ -890,7 +956,7 @@ def evaluate_discount(
             f"(level={quote['price_level']}, median={median_txt})"
         )
         if not REPORT_ALL:
-            return None, False
+            return None, False, hit_cap
         is_snapshot = True
         reasons.append("Snapshot mode (REPORT_ALL=true)")
 
@@ -912,9 +978,11 @@ def evaluate_discount(
             "window_label": window_label,
             "observed_median": observed_median,
             "reasons": reasons,
+            "hit_cap": hit_cap,
             "is_snapshot": is_snapshot,
         },
         matched_discount,
+        hit_cap,
     )
 
 
@@ -974,7 +1042,7 @@ def should_send_weekly_digest(health: dict[str, Any]) -> bool:
     if today.weekday() == target_weekday and days_since >= min_gap:
         return True
     if days_since >= WEEKLY_DIGEST_INTERVAL_DAYS:
-        return True  # Catch-up if PC was off on the configured digest day
+        return True
     return False
 
 
@@ -1124,6 +1192,7 @@ def build_weekly_digest(
     health: dict[str, Any],
     deals_alerted_this_run: int,
     plan_meta: dict[str, Any],
+    run_stats: dict[str, Any],
 ) -> tuple[str, str, str]:
     status_label, status_color = _compute_health_status(health)
 
@@ -1189,9 +1258,15 @@ def build_weekly_digest(
     if plan_meta.get("secondary_slot"):
         sec_slot_txt = f", sec_slot={plan_meta['secondary_slot']}/{plan_meta['rotation_days']}"
 
+    elapsed_s = int(run_stats.get("elapsed_sec", 0))
+    elapsed_txt = f"{elapsed_s // 60}m {elapsed_s % 60:02d}s"
     slice_line = (
         f"Today's slice: {plan_meta['selected_pairs']}/{plan_meta['total_pairs']} pairs "
-        f"(dir={plan_meta['active_dir']}{sec_slot_txt})"
+        f"(dir={plan_meta['active_dir']}{sec_slot_txt}) | Elapsed: {elapsed_txt}"
+    )
+    this_run_line = (
+        f"This run: {run_stats['ok']} OK / {run_stats['empty']} empty / "
+        f"{run_stats['failed']} failed lookup(s)"
     )
 
     plain_lines = [
@@ -1199,6 +1274,7 @@ def build_weekly_digest(
         f"Status: {status_label}",
         f"Provider: {PROVIDER} (mode={FAST_FLIGHTS_FETCH_MODE}, scan_mode={SCAN_MODE})",
         slice_line,
+        this_run_line,
         f"Previous digest: {prev_digest}",
         (
             f"Since last digest: {runs_total} run(s) | "
@@ -1241,12 +1317,12 @@ def build_weekly_digest(
 
         if entry is not None:
             price = float(entry["price"])
-            if entry.get("is_deal"):
-                cap_txt = f"Hit trigger (cap ${cap:,.0f})"
-                cap_color = "#047857"
-            elif price <= cap:
+            if price <= cap:
                 cap_txt = f"Under cap (${cap:,.0f})"
                 cap_color = "#047857"
+            elif entry.get("is_deal"):
+                cap_txt = f"Rule trigger (+${price - cap:,.0f} over ${cap:,.0f})"
+                cap_color = "#b45309"
             else:
                 cap_txt = f"+${price - cap:,.0f} over ${cap:,.0f} cap"
                 cap_color = "#6b7280"
@@ -1346,7 +1422,8 @@ def build_weekly_digest(
             Report date: {today_iso} ({utc_time_txt}) &middot;
             Previous digest: {html.escape(prev_digest)} &middot;
             Provider: {html.escape(PROVIDER)} ({html.escape(FAST_FLIGHTS_FETCH_MODE)}) &middot;
-            Scan mode: {html.escape(SCAN_MODE)}
+            Scan mode: {html.escape(SCAN_MODE)} &middot;
+            Elapsed: {html.escape(elapsed_txt)}
           </p>
 
           <table style="border-collapse:collapse;width:100%;margin:12px 0 16px;background:#f9fafb;border:1px solid #e5e7eb;font-size:13px;">
@@ -1354,6 +1431,7 @@ def build_weekly_digest(
               <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
                 <span style="color:#6b7280;font-size:11px;display:block;">Runs Since Last Digest</span>
                 <strong>{runs_total}</strong>
+                <span style="color:#6b7280;font-size:11px;display:block;">This run: {run_stats['ok']}/{run_stats['total']} OK</span>
               </td>
               <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
                 <span style="color:#6b7280;font-size:11px;display:block;">Lookups (OK / Empty / Failed)</span>
@@ -1405,6 +1483,7 @@ def send_weekly_digest(subject: str, plain_body: str, html_body: str) -> None:
 
 
 def main() -> int:
+    start_monotonic = time.monotonic()
     dry_run = os.environ.get("DRY_RUN", "false").strip().lower() == "true"
     if PROVIDER not in {"fast_flights", "serpapi"}:
         print(f"Error: Unknown PROVIDER '{PROVIDER}'. Use 'fast_flights' or 'serpapi'.", file=sys.stderr)
@@ -1507,11 +1586,14 @@ def main() -> int:
                                 serpapi_client, orig, dest, outbound_date, return_date, cabin
                             )
                         else:
-                            quote = fetch_via_fast_flights(orig, dest, outbound_date, return_date, cabin)
+                            quote = fetch_via_fast_flights(
+                                orig, dest, outbound_date, return_date, cabin, route_key
+                            )
                     except Exception as exc:
                         run_failed += 1
                         stats["failed"] += 1
-                        err_msg = f"{route_key} ({outbound_date}): {exc}"
+                        clean_err, _ = _classify_fetch_error(exc)
+                        err_msg = f"{route_key} ({outbound_date}): {clean_err}"
                         last_error_this_run = err_msg[:240]
                         print(f"[WARN] Failed {err_msg}", file=sys.stderr)
                         continue
@@ -1528,7 +1610,7 @@ def main() -> int:
                     run_ok += 1
                     stats["ok"] += 1
 
-                    deal, matched_discount = evaluate_discount(
+                    deal, matched_discount, hit_cap = evaluate_discount(
                         quote,
                         corridor["id"],
                         corridor["label"],
@@ -1551,6 +1633,7 @@ def main() -> int:
                             "return_date": return_date,
                             "window_label": window_label,
                             "is_deal": matched_discount,
+                            "hit_cap": hit_cap,
                             "seen_date": today_iso,
                         }
 
@@ -1563,11 +1646,18 @@ def main() -> int:
                             f"({window_label}): ${deal['price']:,.0f} ({'; '.join(deal['reasons'])})"
                         )
 
-    # Update persistent last-seen cache with today's best observed fares
+    elapsed_sec = time.monotonic() - start_monotonic
+    run_stats = {
+        "total": request_count,
+        "ok": run_ok,
+        "empty": run_empty,
+        "failed": run_failed,
+        "elapsed_sec": elapsed_sec,
+    }
+
     for cc_key, best_entry in today_best_map.items():
         last_seen[cc_key] = best_entry
 
-    # Update cumulative run health stats in memory
     health["last_run_at"] = datetime.now(timezone.utc).isoformat()
     health["last_provider"] = PROVIDER
     health["last_fetch_mode"] = FAST_FLIGHTS_FETCH_MODE
@@ -1610,7 +1700,7 @@ def main() -> int:
                 print(f"[ERROR] Failed to send deal alert email: {exc}", file=sys.stderr)
     else:
         print(
-            f"[INFO] Completed {request_count} lookup(s) "
+            f"[INFO] Completed {request_count} lookup(s) in {int(elapsed_sec // 60)}m {int(elapsed_sec % 60):02d}s "
             f"({run_ok} OK / {run_empty} empty / {run_failed} failed). No new deal alerts triggered."
         )
 
@@ -1625,6 +1715,7 @@ def main() -> int:
             health,
             deals_sent_this_run,
             plan_meta,
+            run_stats,
         )
         if dry_run:
             print(f"[DRY RUN] Weekly digest WOULD send:\nSubject: {subject}\n{plain_body}")
