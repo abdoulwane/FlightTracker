@@ -1,19 +1,63 @@
 {
   "alerts": {},
   "health": {
-    "consecutive_zero_ok_runs": 2,
+    "consecutive_zero_ok_runs": 0,
     "deals_alerted_since_digest": 0,
     "last_digest_date": null,
-    "last_error_sample": "IST-WAS|SAW-IAD|business (2027-02-05): No module named 'fast_flights'",
+    "last_error_sample": "LIS-WAS|LIS-DCA|business (2027-02-05): Incomplete Google Flights page (results did not finish loading)",
     "last_fetch_mode": "common",
     "last_provider": "fast_flights",
-    "last_run_at": "2026-12-22T03:18:21.701149+00:00",
+    "last_run_at": "2026-12-22T04:03:46.193473+00:00",
     "last_scan_mode": "balanced",
     "lookups_empty_since_digest": 0,
-    "lookups_failed_since_digest": 180,
-    "lookups_ok_since_digest": 0,
-    "runs_since_digest": 2
+    "lookups_failed_since_digest": 280,
+    "lookups_ok_since_digest": 2,
+    "runs_since_digest": 3
   },
-  "history": {},
-  "last_seen": {}
+  "history": {
+    "DSS-WAS|DSS-DCA|economy": [
+      1138.0
+    ],
+    "PAR-WAS|CDG-BWI|business": [
+      2725.0
+    ]
+  },
+  "last_seen": {
+    "DSS-WAS|economy": {
+      "airlines": "Multiple / See link",
+      "airport_pair": "DSS \u2192 DCA",
+      "duration": "N/A",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 1138.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "DSS-WAS|DSS-DCA|economy",
+      "seen_date": "2026-12-22",
+      "stops": null,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+DSS+to+DCA+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "PAR-WAS|business": {
+      "airlines": "Multiple / See link",
+      "airport_pair": "CDG \u2192 BWI",
+      "duration": "N/A",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2026-12-25",
+      "price": 2725.0,
+      "price_level": "typical",
+      "return_date": "2027-01-01",
+      "route_key": "PAR-WAS|CDG-BWI|business",
+      "seen_date": "2026-12-22",
+      "stops": null,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+CDG+to+BWI+on+2026-12-25+through+2027-01-01",
+      "window_label": "+3d / 7n"
+    }
+  }
 }
