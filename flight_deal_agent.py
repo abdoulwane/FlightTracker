@@ -884,9 +884,10 @@ def evaluate_discount(
     matched_discount = bool(reasons)
     is_snapshot = False
     if not matched_discount:
+        median_txt = f"${observed_median:,.0f}" if observed_median else "building"
         print(
             f"[SKIP] {route_key} {outbound_date} ({window_label}): ${price:,.0f} "
-            f"(level={quote['price_level']}, median={f'${observed_median:,.0f}' if observed_median else 'building'})"
+            f"(level={quote['price_level']}, median={median_txt})"
         )
         if not REPORT_ALL:
             return None, False
@@ -1067,12 +1068,14 @@ def send_email_alert(deals: list[dict[str, Any]]) -> None:
             """
         )
 
+    rows_html = "".join(html_rows)
+    checked_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     html_body = f"""
     <html>
       <body style="font-family:Arial,sans-serif;color:#111827;">
         <h2 style="margin-bottom:4px;">{html.escape(subject_prefix)}</h2>
         <p style="margin-top:0;color:#4b5563;font-size:13px;">
-          Checked {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} via Google Flights ({html.escape(PROVIDER)}, mode={html.escape(SCAN_MODE)}).
+          Checked {checked_utc} via Google Flights ({html.escape(PROVIDER)}, mode={html.escape(SCAN_MODE)}).
           Confirm baggage allowances, seat selection, and change rules before purchasing.
         </p>
         <table style="border-collapse:collapse;width:100%;max-width:860px;text-align:left;">
@@ -1086,7 +1089,7 @@ def send_email_alert(deals: list[dict[str, Any]]) -> None:
             </tr>
           </thead>
           <tbody>
-            {''.join(html_rows)}
+            {rows_html}
           </tbody>
         </table>
       </body>
@@ -1182,15 +1185,468 @@ def build_weekly_digest(
         ),
     )
 
+    sec_slot_txt = ""
+    if plan_meta.get("secondary_slot"):
+        sec_slot_txt = f", sec_slot={plan_meta['secondary_slot']}/{plan_meta['rotation_days']}"
+
+    slice_line = (
+        f"Today's slice: {plan_meta['selected_pairs']}/{plan_meta['total_pairs']} pairs "
+        f"(dir={plan_meta['active_dir']}{sec_slot_txt})"
+    )
+
     plain_lines = [
         f"Weekly Flight Tracker Digest — {today_iso}",
         f"Status: {status_label}",
         f"Provider: {PROVIDER} (mode={FAST_FLIGHTS_FETCH_MODE}, scan_mode={SCAN_MODE})",
-        (
-            f"Today's slice: {plan_meta['selected_pairs']}/{plan_meta['total_pairs']} pairs "
-            f"(dir={plan_meta['active_dir']}"
-            f"{f', sec_slot={plan_meta[\"secondary_slot\"]}/{plan_meta[\"rotation_days\"]}' if plan_meta.get('secondary_slot') else ''})"
-        ),
+        slice_line,
         f"Previous digest: {prev_digest}",
         (
-            f"Since last digest: {runs_total}
+            f"Since last digest: {runs_total} run(s) | "
+            f"{ok_total} OK / {empty_total} empty / {failed_total} failed lookup(s) | "
+            f"{deals_total} deal(s) emailed ({deals_alerted_this_run} today)"
+        ),
+        f"Consecutive zero-result runs: {zero_streak}",
+    ]
+    if last_error:
+        plain_lines.append(f"Last error sample: {last_error}")
+    plain_lines.append("")
+    plain_lines.append("Latest Best Fares Across All 22 Bidirectional Corridors:")
+
+    html_rows: list[str] = []
+    for r in sorted_rows:
+        entry = r["entry"]
+        badge_bg = "#312e81" if r["cabin"] == "business" else "#0f766e"
+        dir_tag = "OUT" if r["direction"] == "outbound" else "REV"
+        cap = float(r["max_price"])
+        stats = r["stats"]
+
+        if stats is not None:
+            status_note = f"Today: {stats['ok']}/{stats['total']} OK"
+            if stats["failed"]:
+                status_note += f" ({stats['failed']} err)"
+        elif entry is not None:
+            status_note = f"Cached from {entry.get('seen_date', 'prior run')}"
+        else:
+            status_note = "Queued in rotation"
+
+        hist_key = entry.get("route_key") if entry is not None else None
+        samples = list(history.get(hist_key) or []) if hist_key else []
+        if samples:
+            hist_txt = (
+                f"Low ${min(samples):,.0f} · Med ${statistics.median(samples):,.0f} "
+                f"· High ${max(samples):,.0f} ({len(samples)} obs)"
+            )
+        else:
+            hist_txt = "Building history"
+
+        if entry is not None:
+            price = float(entry["price"])
+            if entry.get("is_deal"):
+                cap_txt = f"Hit trigger (cap ${cap:,.0f})"
+                cap_color = "#047857"
+            elif price <= cap:
+                cap_txt = f"Under cap (${cap:,.0f})"
+                cap_color = "#047857"
+            else:
+                cap_txt = f"+${price - cap:,.0f} over ${cap:,.0f} cap"
+                cap_color = "#6b7280"
+
+            stops_raw = entry.get("stops")
+            stops_txt = (
+                "Nonstop"
+                if stops_raw == 0
+                else (f"{stops_raw} stop(s)" if stops_raw is not None else "Check link")
+            )
+            fresh_tag = "Today" if r["is_today"] else f"Seen {entry.get('seen_date', '?')}"
+
+            plain_lines.append(
+                f"- [{r['cabin_label']}|{dir_tag}] {r['corridor_label']} ({entry['airport_pair']}): "
+                f"${price:,.0f} ({fresh_tag} | {entry['outbound_date']} -> {entry['return_date']}, "
+                f"{entry['window_label']}) | {cap_txt} | {hist_txt}"
+            )
+            plain_lines.append(
+                f"  {entry['airlines']} | {stops_txt} | {entry['duration']} | {entry['url']}"
+            )
+
+            fare_cell = (
+                f"<strong style='font-size:15px;color:#111827;'>${price:,.0f}</strong><br/>"
+                f"<span style='color:{cap_color};font-size:11px;font-weight:bold;'>{html.escape(cap_txt)}</span>"
+            )
+            dates_cell = (
+                f"<strong>{html.escape(r['corridor_label'])}</strong> "
+                f"<span style='color:#6b7280;font-size:11px;'>({html.escape(entry['airport_pair'])})</span><br/>"
+                f"<span style='color:#4b5563;font-size:12px;'>{html.escape(entry['outbound_date'])} &rarr; {html.escape(entry['return_date'])}</span><br/>"
+                f"<span style='color:#6b7280;font-size:11px;'>{html.escape(entry['window_label'])} &middot; {html.escape(entry['airlines'])} &middot; {html.escape(stops_txt)}</span>"
+            )
+            link_cell = (
+                f"<a href='{html.escape(entry['url'], quote=True)}' "
+                "style='display:inline-block;padding:5px 10px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:4px;font-size:12px;'>View</a>"
+            )
+        else:
+            plain_lines.append(
+                f"- [{r['cabin_label']}|{dir_tag}] {r['corridor_label']}: "
+                f"No fare recorded yet ({status_note})"
+            )
+            fare_cell = "<span style='color:#6b7280;font-weight:bold;'>Pending</span>"
+            dates_cell = (
+                f"<strong>{html.escape(r['corridor_label'])}</strong><br/>"
+                f"<span style='color:#6b7280;font-size:12px;'>{html.escape(status_note)}</span>"
+            )
+            link_cell = "<span style='color:#9ca3af;font-size:12px;'>—</span>"
+
+        html_rows.append(
+            f"""
+            <tr>
+              <td style="padding:9px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;">
+                <span style="display:inline-block;padding:2px 6px;background:{badge_bg};color:#fff;border-radius:3px;font-size:10px;font-weight:bold;margin-right:4px;">
+                  {html.escape(r['cabin_label'].upper())}
+                </span>
+                <span style="display:inline-block;padding:2px 5px;background:#e5e7eb;color:#374151;border-radius:3px;font-size:10px;font-weight:bold;">
+                  {dir_tag}
+                </span><br/>
+                {dates_cell}
+              </td>
+              <td style="padding:9px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;">
+                {fare_cell}
+              </td>
+              <td style="padding:9px 10px;border-bottom:1px solid #e5e7eb;font-size:12px;color:#374151;vertical-align:top;">
+                {html.escape(hist_txt)}<br/>
+                <span style="color:#6b7280;font-size:11px;">{html.escape(status_note)}</span>
+              </td>
+              <td style="padding:9px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;">
+                {link_cell}
+              </td>
+            </tr>
+            """
+        )
+
+    error_block = ""
+    if last_error:
+        error_block = (
+            "<p style='margin:10px 0 0;padding:8px 10px;background:#fef2f2;border-left:3px solid #b91c1c;"
+            f"font-size:12px;color:#7f1d1d;'><strong>Latest error:</strong> {html.escape(last_error)}</p>"
+        )
+
+    active_windows_txt = ", ".join(f"+{lead}d/{nights}n" for lead, nights in DEFAULT_DATE_WINDOWS)
+    rows_html = "".join(html_rows)
+    utc_time_txt = datetime.now(timezone.utc).strftime("%H:%M UTC")
+    state_file_txt = html.escape(str(STATE_FILE))
+
+    html_body = f"""
+    <html>
+      <body style="font-family:Arial,sans-serif;color:#111827;">
+        <div style="max-width:880px;">
+          <h2 style="margin-bottom:6px;">
+            Weekly Flight Tracker Digest
+            <span style="display:inline-block;margin-left:8px;padding:3px 9px;background:{status_color};color:#fff;border-radius:4px;font-size:12px;vertical-align:middle;">
+              {html.escape(status_label)}
+            </span>
+          </h2>
+          <p style="margin-top:0;color:#4b5563;font-size:13px;">
+            Report date: {today_iso} ({utc_time_txt}) &middot;
+            Previous digest: {html.escape(prev_digest)} &middot;
+            Provider: {html.escape(PROVIDER)} ({html.escape(FAST_FLIGHTS_FETCH_MODE)}) &middot;
+            Scan mode: {html.escape(SCAN_MODE)}
+          </p>
+
+          <table style="border-collapse:collapse;width:100%;margin:12px 0 16px;background:#f9fafb;border:1px solid #e5e7eb;font-size:13px;">
+            <tr>
+              <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
+                <span style="color:#6b7280;font-size:11px;display:block;">Runs Since Last Digest</span>
+                <strong>{runs_total}</strong>
+              </td>
+              <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
+                <span style="color:#6b7280;font-size:11px;display:block;">Lookups (OK / Empty / Failed)</span>
+                <strong>{ok_total} / {empty_total} / {failed_total}</strong>
+              </td>
+              <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
+                <span style="color:#6b7280;font-size:11px;display:block;">Deals Alerted</span>
+                <strong>{deals_total}</strong> ({deals_alerted_this_run} today)
+              </td>
+              <td style="padding:10px 12px;">
+                <span style="color:#6b7280;font-size:11px;display:block;">Lowest Latest Tracked</span>
+                <strong>Biz {html.escape(biz_low_txt)} &middot; Econ {html.escape(econ_low_txt)}</strong>
+              </td>
+            </tr>
+          </table>
+          {error_block}
+
+          <h3 style="margin:18px 0 8px;font-size:15px;">Latest Best Fares (All 22 Bidirectional Corridors)</h3>
+          <table style="border-collapse:collapse;width:100%;text-align:left;">
+            <thead>
+              <tr style="background:#f3f4f6;font-size:12px;color:#374151;">
+                <th style="padding:8px 10px;">Cabin / Dir / Best Itinerary</th>
+                <th style="padding:8px 10px;">Fare vs. Cap</th>
+                <th style="padding:8px 10px;">Observed History &amp; Freshness</th>
+                <th style="padding:8px 10px;">Link</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows_html}
+            </tbody>
+          </table>
+
+          <p style="margin-top:14px;color:#6b7280;font-size:11px;">
+            Active rolling windows: {html.escape(active_windows_txt)}.
+            Secondary hubs rotated over {SECONDARY_ROTATION_DAYS} day(s) in balanced mode (DCA, BWI, LIN, ORY, SAW).
+            State file: {state_file_txt}.
+          </p>
+        </div>
+      </body>
+    </html>
+    """
+
+    return subject, "\n".join(plain_lines), html_body
+
+
+def send_weekly_digest(subject: str, plain_body: str, html_body: str) -> None:
+    recipient = _send_smtp_email(subject, plain_body, html_body)
+    print(f"[DIGEST] Sent weekly summary email to {recipient}.")
+
+
+def main() -> int:
+    dry_run = os.environ.get("DRY_RUN", "false").strip().lower() == "true"
+    if PROVIDER not in {"fast_flights", "serpapi"}:
+        print(f"Error: Unknown PROVIDER '{PROVIDER}'. Use 'fast_flights' or 'serpapi'.", file=sys.stderr)
+        return 1
+    if SCAN_MODE not in {"balanced", "primary", "outbound", "all"}:
+        print(
+            f"Error: Unknown SCAN_MODE '{SCAN_MODE}'. Use 'balanced', 'primary', 'outbound', or 'all'.",
+            file=sys.stderr,
+        )
+        return 1
+
+    serpapi_client = None
+    if PROVIDER == "serpapi":
+        api_key = os.environ.get("SERPAPI_API_KEY", "").strip()
+        if not api_key:
+            print("Error: SERPAPI_API_KEY is required when PROVIDER=serpapi.", file=sys.stderr)
+            return 1
+        import serpapi
+
+        serpapi_client = serpapi.Client(api_key=api_key)
+
+    if not dry_run and (
+        not os.environ.get("GMAIL_USER", "").strip()
+        or not os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+    ):
+        print("Error: GMAIL_USER and GMAIL_APP_PASSWORD are required (or set DRY_RUN=true).", file=sys.stderr)
+        return 1
+
+    selected_pairs_map, plan_meta = build_run_plan(
+        CORRIDORS, PROVIDER, SCAN_MODE, SECONDARY_ROTATION_DAYS
+    )
+    planned_lookups = sum(
+        len(selected_pairs_map.get(c["id"], [])) * len(c["cabins"]) * len(get_corridor_date_entries(c))
+        for c in CORRIDORS
+    )
+
+    slot_info = (
+        f", secondary_slot={plan_meta['secondary_slot']}/{plan_meta['rotation_days']}"
+        if plan_meta.get("secondary_slot")
+        else ""
+    )
+    print(
+        f"[INFO] Starting check on {date.today().isoformat()} "
+        f"(provider={PROVIDER}, mode={FAST_FLIGHTS_FETCH_MODE}, scan_mode={SCAN_MODE}, "
+        f"active_dir={plan_meta['active_dir']}{slot_info}, "
+        f"pairs={plan_meta['selected_pairs']}/{plan_meta['total_pairs']}, "
+        f"planned_lookups={planned_lookups}, dry_run={dry_run}, report_all={REPORT_ALL}, "
+        f"force_digest={FORCE_DIGEST})"
+    )
+
+    state = load_state()
+    health: dict[str, Any] = state["health"]
+    last_seen: dict[str, dict[str, Any]] = state["last_seen"]
+    alerts_to_send: list[dict[str, Any]] = []
+    today_best_map: dict[str, dict[str, Any]] = {}
+    today_stats_map: dict[str, dict[str, int]] = {}
+
+    today_iso = date.today().isoformat()
+    request_count = 0
+    run_ok = 0
+    run_empty = 0
+    run_failed = 0
+    last_error_this_run = ""
+
+    for corridor in CORRIDORS:
+        airport_pairs = selected_pairs_map.get(corridor["id"], [])
+        if not airport_pairs:
+            continue
+
+        date_entries = get_corridor_date_entries(corridor)
+        if not date_entries:
+            print(f"[INFO] Skipping {corridor['id']}: no future dates configured.")
+            continue
+
+        pair_summary = ", ".join(f"{o}->{d}" for o, d in airport_pairs)
+        window_summary = ", ".join(f"{o}..{r} ({lbl})" for o, r, _, lbl in date_entries)
+        print(
+            f"[INFO] {corridor['id']} ({corridor['label']}) pairs=[{pair_summary}] "
+            f"windows=[{window_summary}]"
+        )
+
+        for orig, dest in airport_pairs:
+            for cabin, rules in corridor["cabins"].items():
+                cc_key = f"{corridor['id']}|{cabin}"
+                stats = today_stats_map.setdefault(
+                    cc_key, {"total": 0, "ok": 0, "empty": 0, "failed": 0}
+                )
+                pair_label = f"{orig}-{dest}".replace(",", "/")
+                route_key = f"{corridor['id']}|{pair_label}|{cabin}"
+
+                for outbound_date, return_date, window_tag, window_label in date_entries:
+                    if PROVIDER == "fast_flights" and request_count > 0:
+                        time.sleep(random.uniform(*REQUEST_DELAY_SECONDS))
+                    request_count += 1
+                    stats["total"] += 1
+
+                    try:
+                        if PROVIDER == "serpapi":
+                            quote = fetch_via_serpapi(
+                                serpapi_client, orig, dest, outbound_date, return_date, cabin
+                            )
+                        else:
+                            quote = fetch_via_fast_flights(orig, dest, outbound_date, return_date, cabin)
+                    except Exception as exc:
+                        run_failed += 1
+                        stats["failed"] += 1
+                        err_msg = f"{route_key} ({outbound_date}): {exc}"
+                        last_error_this_run = err_msg[:240]
+                        print(f"[WARN] Failed {err_msg}", file=sys.stderr)
+                        continue
+
+                    if not quote:
+                        run_empty += 1
+                        stats["empty"] += 1
+                        print(
+                            f"[INFO] No priced options for {route_key} "
+                            f"({outbound_date} -> {return_date}, {window_label})"
+                        )
+                        continue
+
+                    run_ok += 1
+                    stats["ok"] += 1
+
+                    deal, matched_discount = evaluate_discount(
+                        quote,
+                        corridor["id"],
+                        corridor["label"],
+                        route_key,
+                        cabin,
+                        rules,
+                        outbound_date,
+                        return_date,
+                        window_tag,
+                        window_label,
+                        state["history"],
+                    )
+
+                    prev_today_best = today_best_map.get(cc_key)
+                    if prev_today_best is None or quote["price"] < prev_today_best["price"]:
+                        today_best_map[cc_key] = {
+                            **quote,
+                            "route_key": route_key,
+                            "outbound_date": outbound_date,
+                            "return_date": return_date,
+                            "window_label": window_label,
+                            "is_deal": matched_discount,
+                            "seen_date": today_iso,
+                        }
+
+                    if deal and should_alert(deal, state["alerts"]):
+                        alerts_to_send.append(deal)
+                        tag = "SNAPSHOT" if deal["is_snapshot"] else "DEAL"
+                        print(
+                            f"[{tag}] [{deal['cabin_label']}] {deal['corridor_label']} "
+                            f"({deal['airport_pair']}) {outbound_date} "
+                            f"({window_label}): ${deal['price']:,.0f} ({'; '.join(deal['reasons'])})"
+                        )
+
+    # Update persistent last-seen cache with today's best observed fares
+    for cc_key, best_entry in today_best_map.items():
+        last_seen[cc_key] = best_entry
+
+    # Update cumulative run health stats in memory
+    health["last_run_at"] = datetime.now(timezone.utc).isoformat()
+    health["last_provider"] = PROVIDER
+    health["last_fetch_mode"] = FAST_FLIGHTS_FETCH_MODE
+    health["last_scan_mode"] = SCAN_MODE
+    health["runs_since_digest"] = _as_int(health.get("runs_since_digest")) + 1
+    health["lookups_ok_since_digest"] = _as_int(health.get("lookups_ok_since_digest")) + run_ok
+    health["lookups_empty_since_digest"] = _as_int(health.get("lookups_empty_since_digest")) + run_empty
+    health["lookups_failed_since_digest"] = _as_int(health.get("lookups_failed_since_digest")) + run_failed
+    if request_count > 0 and run_ok == 0:
+        health["consecutive_zero_ok_runs"] = _as_int(health.get("consecutive_zero_ok_runs")) + 1
+    elif run_ok > 0:
+        health["consecutive_zero_ok_runs"] = 0
+    if last_error_this_run:
+        health["last_error_sample"] = last_error_this_run
+
+    exit_code = 0
+    deals_sent_this_run = 0
+
+    if alerts_to_send:
+        if dry_run:
+            print(f"[DRY RUN] Would email {len(alerts_to_send)} fare(s). Skipping SMTP.")
+        else:
+            try:
+                send_email_alert(alerts_to_send)
+                now_iso = datetime.now(timezone.utc).isoformat()
+                for d in alerts_to_send:
+                    if not d.get("is_snapshot"):
+                        state["alerts"][d["state_key"]] = {
+                            "last_price": d["price"],
+                            "last_alerted_at": now_iso,
+                            "outbound_date": d["outbound_date"],
+                        }
+                        deals_sent_this_run += 1
+                health["deals_alerted_since_digest"] = (
+                    _as_int(health.get("deals_alerted_since_digest")) + deals_sent_this_run
+                )
+            except Exception as exc:
+                exit_code = 1
+                health["last_error_sample"] = f"Alert SMTP error: {exc}"[:240]
+                print(f"[ERROR] Failed to send deal alert email: {exc}", file=sys.stderr)
+    else:
+        print(
+            f"[INFO] Completed {request_count} lookup(s) "
+            f"({run_ok} OK / {run_empty} empty / {run_failed} failed). No new deal alerts triggered."
+        )
+
+    digest_due = should_send_weekly_digest(health)
+    if digest_due:
+        subject, plain_body, html_body = build_weekly_digest(
+            CORRIDORS,
+            today_best_map,
+            today_stats_map,
+            last_seen,
+            state["history"],
+            health,
+            deals_sent_this_run,
+            plan_meta,
+        )
+        if dry_run:
+            print(f"[DRY RUN] Weekly digest WOULD send:\nSubject: {subject}\n{plain_body}")
+        else:
+            try:
+                send_weekly_digest(subject, plain_body, html_body)
+                health["last_digest_date"] = today_iso
+                health["runs_since_digest"] = 0
+                health["lookups_ok_since_digest"] = 0
+                health["lookups_empty_since_digest"] = 0
+                health["lookups_failed_since_digest"] = 0
+                health["deals_alerted_since_digest"] = 0
+                health["last_error_sample"] = ""
+            except Exception as exc:
+                exit_code = 1
+                print(f"[ERROR] Failed to send weekly digest email: {exc}", file=sys.stderr)
+
+    if not dry_run:
+        save_state(state)
+
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
