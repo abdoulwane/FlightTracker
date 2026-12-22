@@ -1,28 +1,125 @@
 {
-  "alerts": {},
+  "alerts": {
+    "PAR-WAS|CDG-BWI|business|rolling:45d_10n": {
+      "last_alerted_at": "2026-12-22T05:47:46.803834+00:00",
+      "last_price": 2297.0,
+      "outbound_date": "2027-02-05"
+    }
+  },
   "health": {
     "consecutive_zero_ok_runs": 0,
-    "deals_alerted_since_digest": 0,
+    "deals_alerted_since_digest": 1,
     "last_digest_date": null,
-    "last_error_sample": "LIS-WAS|LIS-DCA|business (2027-02-05): Incomplete Google Flights page (results did not finish loading)",
+    "last_error_sample": "LIS-WAS|LIS-DCA|economy (2027-02-05): Incomplete Google Flights page (results did not finish loading)",
     "last_fetch_mode": "common",
     "last_provider": "fast_flights",
-    "last_run_at": "2026-12-22T04:03:46.193473+00:00",
+    "last_run_at": "2026-12-22T05:47:45.724583+00:00",
     "last_scan_mode": "balanced",
     "lookups_empty_since_digest": 0,
-    "lookups_failed_since_digest": 280,
-    "lookups_ok_since_digest": 2,
-    "runs_since_digest": 3
+    "lookups_failed_since_digest": 353,
+    "lookups_ok_since_digest": 31,
+    "runs_since_digest": 4
   },
   "history": {
+    "DSS-PAR|DSS-CDG|economy": [
+      1010.0
+    ],
+    "DSS-SIN|DSS-SIN|economy": [
+      1625.0
+    ],
     "DSS-WAS|DSS-DCA|economy": [
       1138.0
     ],
+    "LIS-WAS|LIS-DCA|business": [
+      3581.0,
+      3263.0,
+      2849.0
+    ],
+    "LIS-WAS|LIS-DCA|economy": [
+      786.0,
+      927.0
+    ],
     "PAR-WAS|CDG-BWI|business": [
-      2725.0
+      2725.0,
+      3084.0,
+      2297.0
+    ],
+    "PAR-WAS|CDG-BWI|economy": [
+      1351.0,
+      914.0,
+      688.0
+    ],
+    "WAS-DSS|DCA-DSS|business": [
+      6837.0,
+      6197.0,
+      5476.0
+    ],
+    "WAS-DSS|DCA-DSS|economy": [
+      2040.0,
+      1683.0,
+      1415.0
+    ],
+    "WAS-IST|IAD-IST|business": [
+      4219.0
+    ],
+    "WAS-IST|IAD-IST|economy": [
+      1543.0,
+      903.0
+    ],
+    "WAS-LIS|IAD-LIS|business": [
+      4627.0,
+      3306.0,
+      3371.0
+    ],
+    "WAS-LIS|IAD-LIS|economy": [
+      850.0,
+      756.0
+    ],
+    "WAS-MIL|IAD-MXP|business": [
+      5092.0,
+      3751.0
+    ],
+    "WAS-PAR|DCA-ORY|economy": [
+      1855.0
     ]
   },
   "last_seen": {
+    "DSS-PAR|economy": {
+      "airlines": "Air Algerie",
+      "airport_pair": "DSS \u2192 CDG",
+      "duration": "13 hr 40 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-01-05",
+      "price": 1010.0,
+      "price_level": "high",
+      "return_date": "2027-01-15",
+      "route_key": "DSS-PAR|DSS-CDG|economy",
+      "seen_date": "2026-12-22",
+      "stops": 1,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+DSS+to+CDG+on+2027-01-05+through+2027-01-15",
+      "window_label": "+14d / 10n"
+    },
+    "DSS-SIN|economy": {
+      "airlines": "Multiple / See link",
+      "airport_pair": "DSS \u2192 SIN",
+      "duration": "N/A",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2026-12-25",
+      "price": 1625.0,
+      "price_level": "typical",
+      "return_date": "2027-01-01",
+      "route_key": "DSS-SIN|DSS-SIN|economy",
+      "seen_date": "2026-12-22",
+      "stops": null,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+DSS+to+SIN+on+2026-12-25+through+2027-01-01",
+      "window_label": "+3d / 7n"
+    },
     "DSS-WAS|economy": {
       "airlines": "Multiple / See link",
       "airport_pair": "DSS \u2192 DCA",
@@ -41,22 +138,220 @@
       "url": "https://www.google.com/travel/flights?q=Economy+flights+from+DSS+to+DCA+on+2027-02-05+through+2027-02-15",
       "window_label": "+45d / 10n"
     },
+    "LIS-WAS|business": {
+      "airlines": "Multiple / See link",
+      "airport_pair": "LIS \u2192 DCA",
+      "duration": "N/A",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 2849.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "LIS-WAS|LIS-DCA|business",
+      "seen_date": "2026-12-22",
+      "stops": null,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+LIS+to+DCA+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "LIS-WAS|economy": {
+      "airlines": "Multiple / See link",
+      "airport_pair": "LIS \u2192 DCA",
+      "duration": "N/A",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2026-12-25",
+      "price": 786.0,
+      "price_level": "typical",
+      "return_date": "2027-01-01",
+      "route_key": "LIS-WAS|LIS-DCA|economy",
+      "seen_date": "2026-12-22",
+      "stops": null,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+LIS+to+DCA+on+2026-12-25+through+2027-01-01",
+      "window_label": "+3d / 7n"
+    },
     "PAR-WAS|business": {
+      "airlines": "Icelandair",
+      "airport_pair": "CDG \u2192 BWI",
+      "duration": "11 hr 30 min",
+      "hit_cap": false,
+      "is_deal": true,
+      "outbound_date": "2027-02-05",
+      "price": 2297.0,
+      "price_level": "low",
+      "return_date": "2027-02-15",
+      "route_key": "PAR-WAS|CDG-BWI|business",
+      "seen_date": "2026-12-22",
+      "stops": 1,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+CDG+to+BWI+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "PAR-WAS|economy": {
       "airlines": "Multiple / See link",
       "airport_pair": "CDG \u2192 BWI",
       "duration": "N/A",
       "hit_cap": false,
       "is_deal": false,
-      "outbound_date": "2026-12-25",
-      "price": 2725.0,
+      "outbound_date": "2027-02-05",
+      "price": 688.0,
       "price_level": "typical",
-      "return_date": "2027-01-01",
-      "route_key": "PAR-WAS|CDG-BWI|business",
+      "return_date": "2027-02-15",
+      "route_key": "PAR-WAS|CDG-BWI|economy",
       "seen_date": "2026-12-22",
       "stops": null,
       "typical_high": null,
       "typical_low": null,
-      "url": "https://www.google.com/travel/flights?q=Business+flights+from+CDG+to+BWI+on+2026-12-25+through+2027-01-01",
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+CDG+to+BWI+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "WAS-DSS|business": {
+      "airlines": "Delta",
+      "airport_pair": "DCA \u2192 DSS",
+      "duration": "33 hr 50 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 5476.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "WAS-DSS|DCA-DSS|business",
+      "seen_date": "2026-12-22",
+      "stops": 2,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+DCA+to+DSS+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "WAS-DSS|economy": {
+      "airlines": "Delta",
+      "airport_pair": "DCA \u2192 DSS",
+      "duration": "33 hr 50 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 1415.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "WAS-DSS|DCA-DSS|economy",
+      "seen_date": "2026-12-22",
+      "stops": 2,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+DCA+to+DSS+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "WAS-IST|business": {
+      "airlines": "Icelandair, Turkish Airlines",
+      "airport_pair": "IAD \u2192 IST",
+      "duration": "15 hr 50 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-01-05",
+      "price": 4219.0,
+      "price_level": "typical",
+      "return_date": "2027-01-15",
+      "route_key": "WAS-IST|IAD-IST|business",
+      "seen_date": "2026-12-22",
+      "stops": 2,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+IAD+to+IST+on+2027-01-05+through+2027-01-15",
+      "window_label": "+14d / 10n"
+    },
+    "WAS-IST|economy": {
+      "airlines": "Turkish Airlines",
+      "airport_pair": "IAD \u2192 IST",
+      "duration": "10 hr",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 903.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "WAS-IST|IAD-IST|economy",
+      "seen_date": "2026-12-22",
+      "stops": 0,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+IAD+to+IST+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "WAS-LIS|business": {
+      "airlines": "Multiple / See link",
+      "airport_pair": "IAD \u2192 LIS",
+      "duration": "N/A",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-01-05",
+      "price": 3306.0,
+      "price_level": "typical",
+      "return_date": "2027-01-15",
+      "route_key": "WAS-LIS|IAD-LIS|business",
+      "seen_date": "2026-12-22",
+      "stops": null,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+IAD+to+LIS+on+2027-01-05+through+2027-01-15",
+      "window_label": "+14d / 10n"
+    },
+    "WAS-LIS|economy": {
+      "airlines": "Tap Air Portugal",
+      "airport_pair": "IAD \u2192 LIS",
+      "duration": "7 hr 10 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 756.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "WAS-LIS|IAD-LIS|economy",
+      "seen_date": "2026-12-22",
+      "stops": 0,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+IAD+to+LIS+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "WAS-MIL|business": {
+      "airlines": "Turkish Airlines",
+      "airport_pair": "IAD \u2192 MXP",
+      "duration": "14 hr 30 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2027-02-05",
+      "price": 3751.0,
+      "price_level": "typical",
+      "return_date": "2027-02-15",
+      "route_key": "WAS-MIL|IAD-MXP|business",
+      "seen_date": "2026-12-22",
+      "stops": 1,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Business+flights+from+IAD+to+MXP+on+2027-02-05+through+2027-02-15",
+      "window_label": "+45d / 10n"
+    },
+    "WAS-PAR|economy": {
+      "airlines": "American, Iberia",
+      "airport_pair": "DCA \u2192 ORY",
+      "duration": "18 hr 39 min",
+      "hit_cap": false,
+      "is_deal": false,
+      "outbound_date": "2026-12-25",
+      "price": 1855.0,
+      "price_level": "typical",
+      "return_date": "2027-01-01",
+      "route_key": "WAS-PAR|DCA-ORY|economy",
+      "seen_date": "2026-12-22",
+      "stops": 2,
+      "typical_high": null,
+      "typical_low": null,
+      "url": "https://www.google.com/travel/flights?q=Economy+flights+from+DCA+to+ORY+on+2026-12-25+through+2027-01-01",
       "window_label": "+3d / 7n"
     }
   }
