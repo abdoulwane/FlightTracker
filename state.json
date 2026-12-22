@@ -1,17 +1,19 @@
 {
   "alerts": {},
   "health": {
-    "consecutive_zero_ok_runs": 1,
+    "consecutive_zero_ok_runs": 2,
     "deals_alerted_since_digest": 0,
     "last_digest_date": null,
-    "last_error_sample": "WAS-IST|IAD-IST|business (2027-02-05): No module named 'fast_flights'",
+    "last_error_sample": "IST-WAS|SAW-IAD|business (2027-02-05): No module named 'fast_flights'",
     "last_fetch_mode": "common",
     "last_provider": "fast_flights",
-    "last_run_at": "2026-12-22T02:51:26.655306+00:00",
+    "last_run_at": "2026-12-22T03:18:21.701149+00:00",
+    "last_scan_mode": "balanced",
     "lookups_empty_since_digest": 0,
-    "lookups_failed_since_digest": 66,
+    "lookups_failed_since_digest": 180,
     "lookups_ok_since_digest": 0,
-    "runs_since_digest": 1
+    "runs_since_digest": 2
   },
-  "history": {}
+  "history": {},
+  "last_seen": {}
 }
