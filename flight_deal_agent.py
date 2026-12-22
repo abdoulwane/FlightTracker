@@ -27,6 +27,18 @@ REQUEST_DELAY_SECONDS = (2.5, 5.5)  # Polite pause between fast-flights requests
 CURRENCY = "USD"
 
 # ---------------------------------------------------------------------------
+# SCAN SCOPE & SECONDARY AIRPORT ROTATION
+# SCAN_MODE:
+#   "balanced" -> 11 primary (alternates outbound/reverse daily) + rotated secondary
+#                 (~19 pairs / ~114 lookups per run; fits 20-min Task Scheduler cap)
+#   "primary"  -> all 22 primary corridors daily (132 lookups; no secondary hubs)
+#   "outbound" -> original 11 outbound primary corridors daily (66 lookups)
+#   "all"      -> all 70 pairs every run (420 lookups; ~35-55 min on fast_flights)
+# ---------------------------------------------------------------------------
+SCAN_MODE = os.environ.get("SCAN_MODE", "balanced").strip().lower()
+SECONDARY_ROTATION_DAYS = max(int(os.environ.get("SECONDARY_ROTATION_DAYS", "6")), 1)
+
+# ---------------------------------------------------------------------------
 # WEEKLY HEALTH & SUMMARY DIGEST SETTINGS
 # WEEKLY_DIGEST_DAY: "monday".."sunday", or "any" (every INTERVAL_DAYS)
 # Set FORCE_DIGEST=true in env to trigger a digest immediately on this run.
@@ -54,24 +66,22 @@ FALLBACK_TO_ROLLING_IF_EXPIRED = True
 COOLDOWN_PER_ROLLING_WINDOW = True
 
 # ---------------------------------------------------------------------------
-# CORRIDORS, CABINS & THRESHOLDS
-# Departures: DSS (Dakar) or WAS (default IAD)
-# Destinations: WAS (IAD), SIN, Milan (MXP), Paris (CDG), Lisbon (LIS), Turkey (IST)
-#
-# Adding extra airports increases runtime and throttling risk on fast-flights:
-#   WAS: optional "DCA", "BWI" (or test metro code "WAS")
-#   Milan: optional "LIN", "BGY" (or test metro code "MIL")
-#   Paris: optional "ORY" (or test metro code "PAR")
-#   Turkey: optional "SAW" (Istanbul Sabiha), "AYT" (Antalya), "ESB" (Ankara)
+# ALL 22 BIDIRECTIONAL CORRIDORS (11 outbound + 11 reverse return-origin)
+# Primary airports: DSS, IAD (WAS), SIN, MXP (Milan), CDG (Paris), LIS, IST
+# Secondary airports: DCA, BWI (WAS), LIN (Milan), ORY (Paris), SAW (Istanbul)
+# Edit any max_price or min_discount_pct below to tune alert thresholds.
 # Optional per-corridor override: add "date_windows": [(7, 7), (30, 14)]
 # ---------------------------------------------------------------------------
 CORRIDORS: list[dict[str, Any]] = [
-    # --- Departing DSS (Dakar) ---
+    # ==================== OUTBOUND FROM DSS (6) ====================
     {
         "id": "DSS-WAS",
         "label": "DSS → WAS",
+        "direction": "outbound",
         "origins": ["DSS"],
-        "destinations": ["IAD"],  # Optional: add "DCA", "BWI"
+        "secondary_origins": [],
+        "destinations": ["IAD"],
+        "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 900, "min_discount_pct": 20},
@@ -81,8 +91,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "DSS-SIN",
         "label": "DSS → SIN",
+        "direction": "outbound",
         "origins": ["DSS"],
+        "secondary_origins": [],
         "destinations": ["SIN"],
+        "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 1100, "min_discount_pct": 20},
@@ -92,8 +105,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "DSS-MIL",
         "label": "DSS → Milan",
+        "direction": "outbound",
         "origins": ["DSS"],
-        "destinations": ["MXP"],  # Optional: add "LIN"
+        "secondary_origins": [],
+        "destinations": ["MXP"],
+        "secondary_destinations": ["LIN"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 650, "min_discount_pct": 20},
@@ -103,8 +119,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "DSS-PAR",
         "label": "DSS → Paris",
+        "direction": "outbound",
         "origins": ["DSS"],
-        "destinations": ["CDG"],  # Optional: add "ORY"
+        "secondary_origins": [],
+        "destinations": ["CDG"],
+        "secondary_destinations": ["ORY"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 600, "min_discount_pct": 20},
@@ -114,8 +133,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "DSS-LIS",
         "label": "DSS → Lisbon",
+        "direction": "outbound",
         "origins": ["DSS"],
+        "secondary_origins": [],
         "destinations": ["LIS"],
+        "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 450, "min_discount_pct": 20},
@@ -125,20 +147,26 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "DSS-IST",
         "label": "DSS → Turkey",
+        "direction": "outbound",
         "origins": ["DSS"],
-        "destinations": ["IST"],  # Optional: add "SAW", "AYT", "ESB"
+        "secondary_origins": [],
+        "destinations": ["IST"],
+        "secondary_destinations": ["SAW"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 700, "min_discount_pct": 20},
             "business": {"max_price": 2100, "min_discount_pct": 25},
         },
     },
-    # --- Departing WAS (Washington, D.C. metro — default IAD) ---
+    # ==================== OUTBOUND FROM WAS (5) ====================
     {
         "id": "WAS-SIN",
         "label": "WAS → SIN",
-        "origins": ["IAD"],  # Optional: add "DCA", "BWI"
+        "direction": "outbound",
+        "origins": ["IAD"],
+        "secondary_origins": ["DCA", "BWI"],
         "destinations": ["SIN"],
+        "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 950, "min_discount_pct": 20},
@@ -148,8 +176,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "WAS-MIL",
         "label": "WAS → Milan",
-        "origins": ["IAD"],  # Optional: add "DCA", "BWI"
-        "destinations": ["MXP"],  # Optional: add "LIN"
+        "direction": "outbound",
+        "origins": ["IAD"],
+        "secondary_origins": ["DCA", "BWI"],
+        "destinations": ["MXP"],
+        "secondary_destinations": ["LIN"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 650, "min_discount_pct": 20},
@@ -159,8 +190,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "WAS-PAR",
         "label": "WAS → Paris",
-        "origins": ["IAD"],  # Optional: add "DCA", "BWI"
-        "destinations": ["CDG"],  # Optional: add "ORY"
+        "direction": "outbound",
+        "origins": ["IAD"],
+        "secondary_origins": ["DCA", "BWI"],
+        "destinations": ["CDG"],
+        "secondary_destinations": ["ORY"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 650, "min_discount_pct": 20},
@@ -170,8 +204,11 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "WAS-LIS",
         "label": "WAS → Lisbon",
-        "origins": ["IAD"],  # Optional: add "DCA", "BWI"
+        "direction": "outbound",
+        "origins": ["IAD"],
+        "secondary_origins": ["DCA", "BWI"],
         "destinations": ["LIS"],
+        "secondary_destinations": [],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 600, "min_discount_pct": 20},
@@ -181,8 +218,167 @@ CORRIDORS: list[dict[str, Any]] = [
     {
         "id": "WAS-IST",
         "label": "WAS → Turkey",
-        "origins": ["IAD"],  # Optional: add "DCA", "BWI"
-        "destinations": ["IST"],  # Optional: add "SAW", "AYT", "ESB"
+        "direction": "outbound",
+        "origins": ["IAD"],
+        "secondary_origins": ["DCA", "BWI"],
+        "destinations": ["IST"],
+        "secondary_destinations": ["SAW"],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 750, "min_discount_pct": 20},
+            "business": {"max_price": 2600, "min_discount_pct": 25},
+        },
+    },
+    # ==================== REVERSE RETURN-ORIGIN TO DSS (6) ====================
+    {
+        "id": "WAS-DSS",
+        "label": "WAS → DSS",
+        "direction": "reverse",
+        "origins": ["IAD"],
+        "secondary_origins": ["DCA", "BWI"],
+        "destinations": ["DSS"],
+        "secondary_destinations": [],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 900, "min_discount_pct": 20},
+            "business": {"max_price": 2600, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "SIN-DSS",
+        "label": "SIN → DSS",
+        "direction": "reverse",
+        "origins": ["SIN"],
+        "secondary_origins": [],
+        "destinations": ["DSS"],
+        "secondary_destinations": [],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 1100, "min_discount_pct": 20},
+            "business": {"max_price": 3400, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "MIL-DSS",
+        "label": "Milan → DSS",
+        "direction": "reverse",
+        "origins": ["MXP"],
+        "secondary_origins": ["LIN"],
+        "destinations": ["DSS"],
+        "secondary_destinations": [],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 650, "min_discount_pct": 20},
+            "business": {"max_price": 1900, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "PAR-DSS",
+        "label": "Paris → DSS",
+        "direction": "reverse",
+        "origins": ["CDG"],
+        "secondary_origins": ["ORY"],
+        "destinations": ["DSS"],
+        "secondary_destinations": [],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 600, "min_discount_pct": 20},
+            "business": {"max_price": 1700, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "LIS-DSS",
+        "label": "Lisbon → DSS",
+        "direction": "reverse",
+        "origins": ["LIS"],
+        "secondary_origins": [],
+        "destinations": ["DSS"],
+        "secondary_destinations": [],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 450, "min_discount_pct": 20},
+            "business": {"max_price": 1400, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "IST-DSS",
+        "label": "Turkey → DSS",
+        "direction": "reverse",
+        "origins": ["IST"],
+        "secondary_origins": ["SAW"],
+        "destinations": ["DSS"],
+        "secondary_destinations": [],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 700, "min_discount_pct": 20},
+            "business": {"max_price": 2100, "min_discount_pct": 25},
+        },
+    },
+    # ==================== REVERSE RETURN-ORIGIN TO WAS (5) ====================
+    {
+        "id": "SIN-WAS",
+        "label": "SIN → WAS",
+        "direction": "reverse",
+        "origins": ["SIN"],
+        "secondary_origins": [],
+        "destinations": ["IAD"],
+        "secondary_destinations": ["DCA", "BWI"],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 950, "min_discount_pct": 20},
+            "business": {"max_price": 3600, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "MIL-WAS",
+        "label": "Milan → WAS",
+        "direction": "reverse",
+        "origins": ["MXP"],
+        "secondary_origins": ["LIN"],
+        "destinations": ["IAD"],
+        "secondary_destinations": ["DCA", "BWI"],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 650, "min_discount_pct": 20},
+            "business": {"max_price": 2400, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "PAR-WAS",
+        "label": "Paris → WAS",
+        "direction": "reverse",
+        "origins": ["CDG"],
+        "secondary_origins": ["ORY"],
+        "destinations": ["IAD"],
+        "secondary_destinations": ["DCA", "BWI"],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 650, "min_discount_pct": 20},
+            "business": {"max_price": 2400, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "LIS-WAS",
+        "label": "Lisbon → WAS",
+        "direction": "reverse",
+        "origins": ["LIS"],
+        "secondary_origins": [],
+        "destinations": ["IAD"],
+        "secondary_destinations": ["DCA", "BWI"],
+        "fixed_dates": [],
+        "cabins": {
+            "economy": {"max_price": 600, "min_discount_pct": 20},
+            "business": {"max_price": 2200, "min_discount_pct": 25},
+        },
+    },
+    {
+        "id": "IST-WAS",
+        "label": "Turkey → WAS",
+        "direction": "reverse",
+        "origins": ["IST"],
+        "secondary_origins": ["SAW"],
+        "destinations": ["IAD"],
+        "secondary_destinations": ["DCA", "BWI"],
         "fixed_dates": [],
         "cabins": {
             "economy": {"max_price": 750, "min_discount_pct": 20},
@@ -195,6 +391,7 @@ STOP_SPAM_COOLDOWN_DAYS = 7
 MIN_PRICE_REDROP_PCT = 5.0
 MIN_BASELINE_SAMPLES = 3
 MAX_HISTORY_SAMPLES = 60
+LAST_SEEN_RETENTION_DAYS = 30
 STATE_FILE = Path(__file__).resolve().parent / "state.json"
 
 CABIN_LABELS = {
@@ -242,6 +439,7 @@ def _default_health() -> dict[str, Any]:
         "last_error_sample": "",
         "last_provider": PROVIDER,
         "last_fetch_mode": FAST_FLIGHTS_FETCH_MODE,
+        "last_scan_mode": SCAN_MODE,
     }
 
 
@@ -258,7 +456,7 @@ def load_state() -> dict[str, Any]:
         try:
             data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                if any(k in data for k in ("alerts", "history", "health")):
+                if any(k in data for k in ("alerts", "history", "health", "last_seen")):
                     raw_health = data.get("health") if isinstance(data.get("health"), dict) else {}
                     merged_health = {**default_health, **raw_health}
                     for count_key in (
@@ -273,30 +471,39 @@ def load_state() -> dict[str, Any]:
                     return {
                         "alerts": data.get("alerts") if isinstance(data.get("alerts"), dict) else {},
                         "history": data.get("history") if isinstance(data.get("history"), dict) else {},
+                        "last_seen": data.get("last_seen") if isinstance(data.get("last_seen"), dict) else {},
                         "health": merged_health,
                     }
                 # Migrate v1 flat state.json format
-                return {"alerts": data, "history": {}, "health": default_health}
+                return {"alerts": data, "history": {}, "last_seen": {}, "health": default_health}
         except (json.JSONDecodeError, OSError):
             pass
-    return {"alerts": {}, "history": {}, "health": default_health}
+    return {"alerts": {}, "history": {}, "last_seen": {}, "health": default_health}
 
 
 def save_state(state: dict[str, Any]) -> None:
     today_str = date.today().isoformat()
+    cutoff_str = (date.today() - timedelta(days=LAST_SEEN_RETENTION_DAYS)).isoformat()
+
     pruned_alerts = {
         k: v
         for k, v in state["alerts"].items()
-        if v.get("outbound_date", "9999-12-31") >= today_str
+        if isinstance(v, dict) and v.get("outbound_date", "9999-12-31") >= today_str
     }
     trimmed_history = {
         k: v[-MAX_HISTORY_SAMPLES:]
         for k, v in state["history"].items()
         if isinstance(v, list)
     }
+    pruned_last_seen = {
+        k: v
+        for k, v in state.get("last_seen", {}).items()
+        if isinstance(v, dict) and str(v.get("seen_date", "")) >= cutoff_str
+    }
     payload = {
         "alerts": pruned_alerts,
         "history": trimmed_history,
+        "last_seen": pruned_last_seen,
         "health": state.get("health", _default_health()),
     }
     STATE_FILE.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
@@ -327,6 +534,101 @@ def parse_price(raw_price: Any) -> float | None:
         return val if val > 0 else None
     except ValueError:
         return None
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(x.strip().upper() for x in items if x and x.strip()))
+
+
+def build_run_plan(
+    corridors: list[dict[str, Any]],
+    provider: str,
+    scan_mode: str,
+    rotation_days: int,
+) -> tuple[dict[str, list[tuple[str, str]]], dict[str, Any]]:
+    """Return ({corridor_id: [(orig, dest), ...]}, plan_meta)."""
+    today_ord = date.today().toordinal()
+    active_dir = "outbound" if (today_ord % 2 == 0) else "reverse"
+    slot = today_ord % rotation_days
+    selected: dict[str, list[tuple[str, str]]] = {c["id"]: [] for c in corridors}
+
+    if provider == "serpapi":
+        total_calls = 0
+        for c in corridors:
+            if scan_mode == "outbound" and c.get("direction") != "outbound":
+                continue
+            prim_orig = _dedupe(list(c["origins"]))
+            prim_dest = _dedupe(list(c["destinations"]))
+            if scan_mode in {"balanced", "all"}:
+                all_orig = _dedupe(prim_orig + list(c.get("secondary_origins") or []))
+                all_dest = _dedupe(prim_dest + list(c.get("secondary_destinations") or []))
+            else:
+                all_orig, all_dest = prim_orig, prim_dest
+            selected[c["id"]] = [(",".join(all_orig), ",".join(all_dest))]
+            total_calls += 1
+        meta = {
+            "provider": provider,
+            "scan_mode": scan_mode,
+            "active_dir": "all" if scan_mode != "outbound" else "outbound",
+            "secondary_slot": None,
+            "rotation_days": rotation_days,
+            "selected_pairs": total_calls,
+            "total_pairs": len(corridors),
+        }
+        return selected, meta
+
+    # fast_flights queries one airport pair per call
+    primary_total = 0
+    secondary_pool: list[tuple[str, str, str]] = []
+
+    for c in corridors:
+        prim_orig = _dedupe(list(c["origins"]))
+        prim_dest = _dedupe(list(c["destinations"]))
+        all_orig = _dedupe(prim_orig + list(c.get("secondary_origins") or []))
+        all_dest = _dedupe(prim_dest + list(c.get("secondary_destinations") or []))
+
+        primary_pairs = [(o, d) for o in prim_orig for d in prim_dest if o != d]
+        primary_set = set(primary_pairs)
+        primary_total += len(primary_pairs)
+
+        if scan_mode == "outbound":
+            if c.get("direction") == "outbound":
+                selected[c["id"]].extend(primary_pairs)
+        elif scan_mode == "primary":
+            selected[c["id"]].extend(primary_pairs)
+        elif scan_mode == "all":
+            selected[c["id"]].extend(primary_pairs)
+        elif scan_mode == "balanced":
+            if c.get("direction") == active_dir:
+                selected[c["id"]].extend(primary_pairs)
+
+        for o in all_orig:
+            for d in all_dest:
+                if o != d and (o, d) not in primary_set:
+                    secondary_pool.append((c["id"], o, d))
+
+    secondary_pool.sort()
+
+    if scan_mode == "all":
+        for cid, o, d in secondary_pool:
+            selected[cid].append((o, d))
+    elif scan_mode == "balanced":
+        for idx, (cid, o, d) in enumerate(secondary_pool):
+            if idx % rotation_days == slot:
+                selected[cid].append((o, d))
+
+    selected_count = sum(len(v) for v in selected.values())
+    meta = {
+        "provider": provider,
+        "scan_mode": scan_mode,
+        "active_dir": active_dir if scan_mode == "balanced" else ("outbound" if scan_mode == "outbound" else "all"),
+        "secondary_slot": (slot + 1) if scan_mode == "balanced" else None,
+        "rotation_days": rotation_days,
+        "selected_pairs": selected_count,
+        "total_pairs": primary_total + len(secondary_pool),
+        "secondary_total": len(secondary_pool),
+    }
+    return selected, meta
 
 
 def get_corridor_date_entries(corridor: dict[str, Any]) -> list[tuple[str, str, str, str]]:
@@ -706,7 +1008,7 @@ def send_email_alert(deals: list[dict[str, Any]]) -> None:
         f"Lowest ${cheapest['price']:,.0f} {cheapest['airport_pair']} ({cheapest['cabin_label']})"
     )
 
-    plain_lines = [f"Flight fares detected via {PROVIDER}:\n"]
+    plain_lines = [f"Flight fares detected via {PROVIDER} (SCAN_MODE={SCAN_MODE}):\n"]
     html_rows = []
 
     for d in sorted_deals:
@@ -770,7 +1072,7 @@ def send_email_alert(deals: list[dict[str, Any]]) -> None:
       <body style="font-family:Arial,sans-serif;color:#111827;">
         <h2 style="margin-bottom:4px;">{html.escape(subject_prefix)}</h2>
         <p style="margin-top:0;color:#4b5563;font-size:13px;">
-          Checked {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} via Google Flights ({html.escape(PROVIDER)}).
+          Checked {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} via Google Flights ({html.escape(PROVIDER)}, mode={html.escape(SCAN_MODE)}).
           Confirm baggage allowances, seat selection, and change rules before purchasing.
         </p>
         <table style="border-collapse:collapse;width:100%;max-width:860px;text-align:left;">
@@ -811,10 +1113,14 @@ def _compute_health_status(health: dict[str, Any]) -> tuple[str, str]:
 
 
 def build_weekly_digest(
-    route_summaries: list[dict[str, Any]],
+    corridors: list[dict[str, Any]],
+    today_best_map: dict[str, dict[str, Any]],
+    today_stats_map: dict[str, dict[str, int]],
+    last_seen_map: dict[str, dict[str, Any]],
     history: dict[str, list[float]],
     health: dict[str, Any],
     deals_alerted_this_run: int,
+    plan_meta: dict[str, Any],
 ) -> tuple[str, str, str]:
     status_label, status_color = _compute_health_status(health)
 
@@ -826,433 +1132,65 @@ def build_weekly_digest(
     zero_streak = _as_int(health.get("consecutive_zero_ok_runs"))
     last_error = str(health.get("last_error_sample") or "").strip()
     prev_digest = str(health.get("last_digest_date") or "First digest")
+    today_iso = date.today().isoformat()
+
+    digest_rows: list[dict[str, Any]] = []
+    for c in corridors:
+        for cabin, rules in c["cabins"].items():
+            cc_key = f"{c['id']}|{cabin}"
+            best_today = today_best_map.get(cc_key)
+            cached = last_seen_map.get(cc_key)
+            entry = best_today if best_today is not None else cached
+            is_today = best_today is not None
+            stats = today_stats_map.get(cc_key)
+            digest_rows.append(
+                {
+                    "cc_key": cc_key,
+                    "corridor_id": c["id"],
+                    "corridor_label": c["label"],
+                    "direction": c.get("direction", "outbound"),
+                    "cabin": cabin,
+                    "cabin_label": CABIN_LABELS[cabin],
+                    "max_price": float(rules["max_price"]),
+                    "entry": entry,
+                    "is_today": is_today,
+                    "stats": stats,
+                }
+            )
 
     biz_prices = [
-        r["best"]["price"] for r in route_summaries if r["cabin"] == "business" and r["best"] is not None
+        r["entry"]["price"] for r in digest_rows if r["cabin"] == "business" and r["entry"] is not None
     ]
     econ_prices = [
-        r["best"]["price"] for r in route_summaries if r["cabin"] == "economy" and r["best"] is not None
+        r["entry"]["price"] for r in digest_rows if r["cabin"] == "economy" and r["entry"] is not None
     ]
     biz_low_txt = f"${min(biz_prices):,.0f}" if biz_prices else "N/A"
     econ_low_txt = f"${min(econ_prices):,.0f}" if econ_prices else "N/A"
 
     subject = (
         f"Weekly Flight Digest [{status_label}] — "
-        f"Lowest Biz {biz_low_txt} / Econ {econ_low_txt} ({date.today().isoformat()})"
+        f"Lowest Biz {biz_low_txt} / Econ {econ_low_txt} ({today_iso})"
     )
 
-    sorted_summaries = sorted(
-        route_summaries,
+    sorted_rows = sorted(
+        digest_rows,
         key=lambda r: (
             0 if r["cabin"] == "business" else 1,
-            r["best"]["price"] if r["best"] is not None else float("inf"),
-            r["route_key"],
+            0 if r["direction"] == "outbound" else 1,
+            r["entry"]["price"] if r["entry"] is not None else float("inf"),
+            r["corridor_id"],
         ),
     )
 
     plain_lines = [
-        f"Weekly Flight Tracker Digest — {date.today().isoformat()}",
+        f"Weekly Flight Tracker Digest — {today_iso}",
         f"Status: {status_label}",
-        f"Provider: {PROVIDER} (mode={FAST_FLIGHTS_FETCH_MODE})",
+        f"Provider: {PROVIDER} (mode={FAST_FLIGHTS_FETCH_MODE}, scan_mode={SCAN_MODE})",
+        (
+            f"Today's slice: {plan_meta['selected_pairs']}/{plan_meta['total_pairs']} pairs "
+            f"(dir={plan_meta['active_dir']}"
+            f"{f', sec_slot={plan_meta[\"secondary_slot\"]}/{plan_meta[\"rotation_days\"]}' if plan_meta.get('secondary_slot') else ''})"
+        ),
         f"Previous digest: {prev_digest}",
         (
-            f"Since last digest: {runs_total} run(s) | "
-            f"{ok_total} OK / {empty_total} empty / {failed_total} failed lookup(s) | "
-            f"{deals_total} deal(s) emailed ({deals_alerted_this_run} today)"
-        ),
-        f"Consecutive zero-result runs: {zero_streak}",
-    ]
-    if last_error:
-        plain_lines.append(f"Last error sample: {last_error}")
-    plain_lines.append("")
-    plain_lines.append("Best Fares Observed Today (All Route x Cabin Pairs):")
-
-    html_rows: list[str] = []
-    for r in sorted_summaries:
-        samples = list(history.get(r["route_key"]) or [])
-        if samples:
-            hist_txt = (
-                f"Low ${min(samples):,.0f} · Med ${statistics.median(samples):,.0f} "
-                f"· High ${max(samples):,.0f} ({len(samples)} obs)"
-            )
-        else:
-            hist_txt = "Building history"
-
-        badge_bg = "#312e81" if r["cabin"] == "business" else "#0f766e"
-        best = r["best"]
-        cap = float(r["max_price"])
-        window_stats = f"{r['ok']}/{r['total']} windows OK"
-        if r["failed"]:
-            window_stats += f" ({r['failed']} err)"
-
-        if best is not None:
-            price = float(best["price"])
-            if best["is_deal"]:
-                cap_txt = f"Hit trigger (cap ${cap:,.0f})"
-                cap_color = "#047857"
-            elif price <= cap:
-                cap_txt = f"Under cap (${cap:,.0f})"
-                cap_color = "#047857"
-            else:
-                cap_txt = f"+${price - cap:,.0f} over ${cap:,.0f} cap"
-                cap_color = "#6b7280"
-
-            stops_txt = (
-                "Nonstop"
-                if best["stops"] == 0
-                else (f"{best['stops']} stop(s)" if best["stops"] is not None else "Check link")
-            )
-
-            plain_lines.append(
-                f"- [{r['cabin_label']}] {r['corridor_label']} ({best['airport_pair']}): ${price:,.0f} "
-                f"({best['outbound_date']} -> {best['return_date']}, {best['window_label']}) | "
-                f"{cap_txt} | {hist_txt} | {window_stats}"
-            )
-            plain_lines.append(f"  {best['airlines']} | {stops_txt} | {best['duration']} | {best['url']}")
-
-            fare_cell = (
-                f"<strong style='font-size:15px;color:#111827;'>${price:,.0f}</strong><br/>"
-                f"<span style='color:{cap_color};font-size:11px;font-weight:bold;'>{html.escape(cap_txt)}</span>"
-            )
-            dates_cell = (
-                f"<strong>{html.escape(r['corridor_label'])}</strong> "
-                f"<span style='color:#6b7280;font-size:11px;'>({html.escape(best['airport_pair'])})</span><br/>"
-                f"<span style='color:#4b5563;font-size:12px;'>{html.escape(best['outbound_date'])} &rarr; {html.escape(best['return_date'])}</span><br/>"
-                f"<span style='color:#6b7280;font-size:11px;'>{html.escape(best['window_label'])} &middot; {html.escape(best['airlines'])} &middot; {html.escape(stops_txt)}</span>"
-            )
-            link_cell = (
-                f"<a href='{html.escape(best['url'], quote=True)}' "
-                "style='display:inline-block;padding:5px 10px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:4px;font-size:12px;'>View</a>"
-            )
-        else:
-            plain_lines.append(
-                f"- [{r['cabin_label']}] {r['corridor_label']} ({r['pair_label']}): "
-                f"No fare returned today | {hist_txt} | {window_stats}"
-            )
-            fare_cell = "<span style='color:#b91c1c;font-weight:bold;'>No fare</span>"
-            dates_cell = (
-                f"<strong>{html.escape(r['corridor_label'])}</strong> "
-                f"<span style='color:#6b7280;font-size:11px;'>({html.escape(r['pair_label'])})</span><br/>"
-                "<span style='color:#6b7280;font-size:12px;'>No priced options returned across active windows</span>"
-            )
-            link_cell = "<span style='color:#9ca3af;font-size:12px;'>—</span>"
-
-        html_rows.append(
-            f"""
-            <tr>
-              <td style="padding:10px;border-bottom:1px solid #e5e7eb;vertical-align:top;">
-                <span style="display:inline-block;padding:2px 7px;background:{badge_bg};color:#fff;border-radius:3px;font-size:11px;font-weight:bold;margin-bottom:4px;">
-                  {html.escape(r['cabin_label'].upper())}
-                </span><br/>
-                {dates_cell}
-              </td>
-              <td style="padding:10px;border-bottom:1px solid #e5e7eb;vertical-align:top;">
-                {fare_cell}
-              </td>
-              <td style="padding:10px;border-bottom:1px solid #e5e7eb;font-size:12px;color:#374151;vertical-align:top;">
-                {html.escape(hist_txt)}<br/>
-                <span style="color:#6b7280;font-size:11px;">{html.escape(window_stats)}</span>
-              </td>
-              <td style="padding:10px;border-bottom:1px solid #e5e7eb;vertical-align:top;">
-                {link_cell}
-              </td>
-            </tr>
-            """
-        )
-
-    error_block = ""
-    if last_error:
-        error_block = (
-            "<p style='margin:10px 0 0;padding:8px 10px;background:#fef2f2;border-left:3px solid #b91c1c;"
-            f"font-size:12px;color:#7f1d1d;'><strong>Latest error:</strong> {html.escape(last_error)}</p>"
-        )
-
-    html_body = f"""
-    <html>
-      <body style="font-family:Arial,sans-serif;color:#111827;">
-        <div style="max-width:860px;">
-          <h2 style="margin-bottom:6px;">
-            Weekly Flight Tracker Digest
-            <span style="display:inline-block;margin-left:8px;padding:3px 9px;background:{status_color};color:#fff;border-radius:4px;font-size:12px;vertical-align:middle;">
-              {html.escape(status_label)}
-            </span>
-          </h2>
-          <p style="margin-top:0;color:#4b5563;font-size:13px;">
-            Report date: {date.today().isoformat()} ({datetime.now(timezone.utc).strftime('%H:%M UTC')}) &middot;
-            Previous digest: {html.escape(prev_digest)} &middot;
-            Provider: {html.escape(PROVIDER)} ({html.escape(FAST_FLIGHTS_FETCH_MODE)})
-          </p>
-
-          <table style="border-collapse:collapse;width:100%;margin:12px 0 16px;background:#f9fafb;border:1px solid #e5e7eb;font-size:13px;">
-            <tr>
-              <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
-                <span style="color:#6b7280;font-size:11px;display:block;">Runs Since Last Digest</span>
-                <strong>{runs_total}</strong>
-              </td>
-              <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
-                <span style="color:#6b7280;font-size:11px;display:block;">Lookups (OK / Empty / Failed)</span>
-                <strong>{ok_total} / {empty_total} / {failed_total}</strong>
-              </td>
-              <td style="padding:10px 12px;border-right:1px solid #e5e7eb;">
-                <span style="color:#6b7280;font-size:11px;display:block;">Deals Alerted</span>
-                <strong>{deals_total}</strong> ({deals_alerted_this_run} today)
-              </td>
-              <td style="padding:10px 12px;">
-                <span style="color:#6b7280;font-size:11px;display:block;">Lowest Found Today</span>
-                <strong>Biz {html.escape(biz_low_txt)} &middot; Econ {html.escape(econ_low_txt)}</strong>
-              </td>
-            </tr>
-          </table>
-          {error_block}
-
-          <h3 style="margin:18px 0 8px;font-size:15px;">Best Fares Seen Today (Cheapest Rolling Window per Route)</h3>
-          <table style="border-collapse:collapse;width:100%;text-align:left;">
-            <thead>
-              <tr style="background:#f3f4f6;font-size:12px;color:#374151;">
-                <th style="padding:8px 10px;">Cabin / Best Itinerary</th>
-                <th style="padding:8px 10px;">Fare vs. Cap</th>
-                <th style="padding:8px 10px;">Observed History</th>
-                <th style="padding:8px 10px;">Link</th>
-              </tr>
-            </thead>
-            <tbody>
-              {''.join(html_rows)}
-            </tbody>
-          </table>
-
-          <p style="margin-top:14px;color:#6b7280;font-size:11px;">
-            Active rolling windows: {html.escape(', '.join(f'+{l}d/{d}n' for l, d in DEFAULT_DATE_WINDOWS))}.
-            State file: {html.escape(str(STATE_FILE))}.
-          </p>
-        </div>
-      </body>
-    </html>
-    """
-
-    return subject, "\n".join(plain_lines), html_body
-
-
-def send_weekly_digest(subject: str, plain_body: str, html_body: str) -> None:
-    recipient = _send_smtp_email(subject, plain_body, html_body)
-    print(f"[DIGEST] Sent weekly summary email to {recipient}.")
-
-
-def main() -> int:
-    dry_run = os.environ.get("DRY_RUN", "false").strip().lower() == "true"
-    if PROVIDER not in {"fast_flights", "serpapi"}:
-        print(f"Error: Unknown PROVIDER '{PROVIDER}'. Use 'fast_flights' or 'serpapi'.", file=sys.stderr)
-        return 1
-
-    serpapi_client = None
-    if PROVIDER == "serpapi":
-        api_key = os.environ.get("SERPAPI_API_KEY", "").strip()
-        if not api_key:
-            print("Error: SERPAPI_API_KEY is required when PROVIDER=serpapi.", file=sys.stderr)
-            return 1
-        import serpapi
-
-        serpapi_client = serpapi.Client(api_key=api_key)
-
-    if not dry_run and (
-        not os.environ.get("GMAIL_USER", "").strip()
-        or not os.environ.get("GMAIL_APP_PASSWORD", "").strip()
-    ):
-        print("Error: GMAIL_USER and GMAIL_APP_PASSWORD are required (or set DRY_RUN=true).", file=sys.stderr)
-        return 1
-
-    print(
-        f"[INFO] Starting check on {date.today().isoformat()} "
-        f"(provider={PROVIDER}, mode={FAST_FLIGHTS_FETCH_MODE}, dry_run={dry_run}, "
-        f"report_all={REPORT_ALL}, digest_day={WEEKLY_DIGEST_DAY}, force_digest={FORCE_DIGEST})"
-    )
-
-    state = load_state()
-    health: dict[str, Any] = state["health"]
-    alerts_to_send: list[dict[str, Any]] = []
-    route_summaries: list[dict[str, Any]] = []
-
-    request_count = 0
-    run_ok = 0
-    run_empty = 0
-    run_failed = 0
-    last_error_this_run = ""
-
-    for corridor in CORRIDORS:
-        date_entries = get_corridor_date_entries(corridor)
-        if not date_entries:
-            print(f"[INFO] Skipping {corridor['id']}: no future dates configured.")
-            continue
-
-        window_summary = ", ".join(f"{o}..{r} ({lbl})" for o, r, _, lbl in date_entries)
-        print(f"[INFO] {corridor['id']} ({corridor['label']}) active windows: {window_summary}")
-
-        # SerpApi supports comma-joined hubs in 1 call; fast-flights queries 1 pair at a time
-        if PROVIDER == "serpapi":
-            airport_pairs = [(",".join(corridor["origins"]), ",".join(corridor["destinations"]))]
-        else:
-            airport_pairs = [
-                (orig, dest)
-                for orig in corridor["origins"]
-                for dest in corridor["destinations"]
-            ]
-
-        for orig, dest in airport_pairs:
-            for cabin, rules in corridor["cabins"].items():
-                pair_label = f"{orig}-{dest}".replace(",", "/")
-                route_key = f"{corridor['id']}|{pair_label}|{cabin}"
-                summary: dict[str, Any] = {
-                    "route_key": route_key,
-                    "corridor_id": corridor["id"],
-                    "corridor_label": corridor["label"],
-                    "pair_label": f"{orig} → {dest}".replace(",", "/"),
-                    "cabin": cabin,
-                    "cabin_label": CABIN_LABELS[cabin],
-                    "max_price": float(rules["max_price"]),
-                    "total": len(date_entries),
-                    "ok": 0,
-                    "empty": 0,
-                    "failed": 0,
-                    "best": None,
-                }
-
-                for outbound_date, return_date, window_tag, window_label in date_entries:
-                    if PROVIDER == "fast_flights" and request_count > 0:
-                        time.sleep(random.uniform(*REQUEST_DELAY_SECONDS))
-                    request_count += 1
-
-                    try:
-                        if PROVIDER == "serpapi":
-                            quote = fetch_via_serpapi(
-                                serpapi_client, orig, dest, outbound_date, return_date, cabin
-                            )
-                        else:
-                            quote = fetch_via_fast_flights(orig, dest, outbound_date, return_date, cabin)
-                    except Exception as exc:
-                        run_failed += 1
-                        summary["failed"] += 1
-                        err_msg = f"{route_key} ({outbound_date}): {exc}"
-                        last_error_this_run = err_msg[:240]
-                        print(f"[WARN] Failed {err_msg}", file=sys.stderr)
-                        continue
-
-                    if not quote:
-                        run_empty += 1
-                        summary["empty"] += 1
-                        print(
-                            f"[INFO] No priced options for {route_key} "
-                            f"({outbound_date} -> {return_date}, {window_label})"
-                        )
-                        continue
-
-                    run_ok += 1
-                    summary["ok"] += 1
-
-                    deal, matched_discount = evaluate_discount(
-                        quote,
-                        corridor["id"],
-                        corridor["label"],
-                        route_key,
-                        cabin,
-                        rules,
-                        outbound_date,
-                        return_date,
-                        window_tag,
-                        window_label,
-                        state["history"],
-                    )
-
-                    if summary["best"] is None or quote["price"] < summary["best"]["price"]:
-                        summary["best"] = {
-                            **quote,
-                            "outbound_date": outbound_date,
-                            "return_date": return_date,
-                            "window_label": window_label,
-                            "is_deal": matched_discount,
-                        }
-
-                    if deal and should_alert(deal, state["alerts"]):
-                        alerts_to_send.append(deal)
-                        tag = "SNAPSHOT" if deal["is_snapshot"] else "DEAL"
-                        print(
-                            f"[{tag}] [{deal['cabin_label']}] {deal['corridor_label']} "
-                            f"({deal['airport_pair']}) {outbound_date} "
-                            f"({window_label}): ${deal['price']:,.0f} ({'; '.join(deal['reasons'])})"
-                        )
-
-                route_summaries.append(summary)
-
-    # Update cumulative run health stats in memory
-    health["last_run_at"] = datetime.now(timezone.utc).isoformat()
-    health["last_provider"] = PROVIDER
-    health["last_fetch_mode"] = FAST_FLIGHTS_FETCH_MODE
-    health["runs_since_digest"] = _as_int(health.get("runs_since_digest")) + 1
-    health["lookups_ok_since_digest"] = _as_int(health.get("lookups_ok_since_digest")) + run_ok
-    health["lookups_empty_since_digest"] = _as_int(health.get("lookups_empty_since_digest")) + run_empty
-    health["lookups_failed_since_digest"] = _as_int(health.get("lookups_failed_since_digest")) + run_failed
-    if request_count > 0 and run_ok == 0:
-        health["consecutive_zero_ok_runs"] = _as_int(health.get("consecutive_zero_ok_runs")) + 1
-    elif run_ok > 0:
-        health["consecutive_zero_ok_runs"] = 0
-    if last_error_this_run:
-        health["last_error_sample"] = last_error_this_run
-
-    exit_code = 0
-    deals_sent_this_run = 0
-
-    if alerts_to_send:
-        if dry_run:
-            print(f"[DRY RUN] Would email {len(alerts_to_send)} fare(s). Skipping SMTP.")
-        else:
-            try:
-                send_email_alert(alerts_to_send)
-                now_iso = datetime.now(timezone.utc).isoformat()
-                for d in alerts_to_send:
-                    if not d.get("is_snapshot"):
-                        state["alerts"][d["state_key"]] = {
-                            "last_price": d["price"],
-                            "last_alerted_at": now_iso,
-                            "outbound_date": d["outbound_date"],
-                        }
-                        deals_sent_this_run += 1
-                health["deals_alerted_since_digest"] = (
-                    _as_int(health.get("deals_alerted_since_digest")) + deals_sent_this_run
-                )
-            except Exception as exc:
-                exit_code = 1
-                health["last_error_sample"] = f"Alert SMTP error: {exc}"[:240]
-                print(f"[ERROR] Failed to send deal alert email: {exc}", file=sys.stderr)
-    else:
-        print(
-            f"[INFO] Completed {request_count} lookup(s) "
-            f"({run_ok} OK / {run_empty} empty / {run_failed} failed). No new deal alerts triggered."
-        )
-
-    digest_due = should_send_weekly_digest(health)
-    if digest_due:
-        subject, plain_body, html_body = build_weekly_digest(
-            route_summaries, state["history"], health, deals_sent_this_run
-        )
-        if dry_run:
-            print(f"[DRY RUN] Weekly digest WOULD send:\nSubject: {subject}\n{plain_body}")
-        else:
-            try:
-                send_weekly_digest(subject, plain_body, html_body)
-                health["last_digest_date"] = date.today().isoformat()
-                health["runs_since_digest"] = 0
-                health["lookups_ok_since_digest"] = 0
-                health["lookups_empty_since_digest"] = 0
-                health["lookups_failed_since_digest"] = 0
-                health["deals_alerted_since_digest"] = 0
-                health["last_error_sample"] = ""
-            except Exception as exc:
-                exit_code = 1
-                print(f"[ERROR] Failed to send weekly digest email: {exc}", file=sys.stderr)
-
-    if not dry_run:
-        save_state(state)
-
-    return exit_code
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+            f"Since last digest: {runs_total}
